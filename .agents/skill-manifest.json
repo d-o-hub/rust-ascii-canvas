@@ -4,6 +4,7 @@
   "skills": {
     "agent-browser": {"owner": "local", "metadata": ["name", "description", "allowed-tools"], "requires": []},
     "agents-md": {"owner": "local", "metadata": ["name", "description"], "requires": ["rust-engineer", "skill-creator"]},
+    "canvas-ux": {"owner": "local", "metadata": ["name", "description"], "requires": ["tool-validation", "verify"]},
     "codacy": {"owner": "local", "metadata": ["name", "description"], "requires": ["codacy-cloud-cli", "codacy-code-review", "configure-codacy", "configure-codacy-cloud"]},
     "codacy-analysis-cli": {
       "owner": "upstream", "metadata": ["name", "description", "license", "metadata"], "requires": [],
