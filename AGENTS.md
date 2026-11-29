@@ -84,7 +84,9 @@ core (pure) ← render, ui ← wasm ← web/
 
 All 8 drawing tools (Select / Rect / Line / Arrow / Diamond / Text / Free /
 Erase) have per-tool acceptance criteria — use the `tool-validation` skill for
-the full procedure whenever tools or canvas interaction change.
+the full procedure whenever tools or canvas interaction change, and the
+`canvas-ux` skill for the interaction/accessibility rules (focus, ARIA,
+toasts, caret, clipboard, shortcuts) that apply to any of those surfaces.
 
 ## Merge & ship (less human in the loop)
 
@@ -166,6 +168,7 @@ roast, comment tracking, shadow E2E, and clicking merge.
 | Rust implementation | `rust-engineer`, `rust-best-practices`, `rust-wasm` |
 | TypeScript / Vite | `repo-typescript` (local commands/referrals), `typescript-expert`, `vite` |
 | Tool QA | `tool-validation` |
+| Canvas interaction / a11y rules | `canvas-ux` |
 | Exploratory UX | `dogfood` |
 | Maintain this doc | `agents-md` |
 
