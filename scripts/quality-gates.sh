@@ -99,6 +99,8 @@ fi
 run 'Playwright production/shadow config fixtures' 'Preserve strict production preview and server-free BASE_URL support.' node --test scripts/test-playwright-config.mjs
 run 'Vitest' 'Fix the web unit regressions.' bash -c 'cd web && pnpm test'
 run 'ESLint (root/e2e)' 'Root config deliberately excludes web, which has its own check.' ./node_modules/.bin/eslint .
+run 'ESLint rule-family parity' 'Keep the documented Codacy-enforced ids at error in both configs.' node scripts/check-eslint-parity.mjs
+run 'Rule-family parity fixtures' 'Fix the checker, never weaken its negative fixtures.' node --test scripts/test-eslint-parity.mjs
 run 'Privacy & Secrets' 'Remove personal data/secrets' bash scripts/check-privacy-secrets.sh
 
 if ! $FAST; then

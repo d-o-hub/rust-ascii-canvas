@@ -18,6 +18,8 @@ feedback = [
   "web-tsc",
   "e2e-tsc",
   "eslint-root",
+  "eslint-parity",
+  "eslint-parity-fixtures",
   "vitest",
   "harness-cli",
   "harness-fixtures"
@@ -45,6 +47,8 @@ verification = [
   "playwright-config-fixtures",
   "vitest",
   "eslint-root",
+  "eslint-parity",
+  "eslint-parity-fixtures",
   "privacy-secrets",
   "audit-cargo",
   "audit-npm",
@@ -81,6 +85,8 @@ release = [
   "playwright-config-fixtures",
   "vitest",
   "eslint-root",
+  "eslint-parity",
+  "eslint-parity-fixtures",
   "privacy-secrets",
   "audit-cargo",
   "audit-npm",
@@ -204,6 +210,16 @@ when-changed = ["web/**/*.ts", "web/package.json"]
 name = "eslint-root"
 argv = ["./node_modules/.bin/eslint", "."]
 when-changed = ["e2e/**/*.ts", "eslint.config.mjs", "package.json"]
+
+[[sensors]]
+name = "eslint-parity"
+argv = ["node", "scripts/check-eslint-parity.mjs"]
+when-changed = ["eslint.config.mjs", "web/eslint.config.js", "scripts/check-eslint-parity.mjs", "package.json", "web/package.json"]
+
+[[sensors]]
+name = "eslint-parity-fixtures"
+argv = ["node", "--test", "scripts/test-eslint-parity.mjs"]
+when-changed = ["scripts/check-eslint-parity.mjs", "scripts/test-eslint-parity.mjs"]
 
 [[sensors]]
 name = "privacy-secrets"

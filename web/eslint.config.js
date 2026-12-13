@@ -64,6 +64,7 @@ export default tseslint.config(
       // has to see it first. Measured baseline when added: 0 findings.
       // Requires type information, which is why it sits in this type-aware block
       // rather than the plain-rules block above.
+      // `scripts/check-eslint-parity.mjs` fails if this line is removed.
       '@typescript-eslint/no-confusing-void-expression': 'error',
     },
   }
