@@ -57,6 +57,47 @@ mod clipboard_tests {
         );
     }
 
+    /// The `ascii` style has no per-codepoint geometry, so the exporter asks
+    /// `border_ink` whether a cell connects to a border. A typed pipe away from
+    /// the border must keep its `<text>` element.
+    #[test]
+    fn test_export_svg_draws_the_ascii_border_as_geometry() {
+        let mut canvas = AsciiEditor::new(8, 4);
+        for (x, y, ch) in [
+            (0, 0, '+'),
+            (1, 0, '-'),
+            (2, 0, '-'),
+            (3, 0, '+'),
+            (0, 1, '|'),
+            (3, 1, '|'),
+            (0, 2, '+'),
+            (1, 2, '-'),
+            (2, 2, '-'),
+            (3, 2, '+'),
+        ] {
+            canvas.state.grid.set_char(x, y, ch);
+        }
+        canvas.state.grid.set_char(6, 1, '|');
+
+        let svg = canvas.export_svg();
+        assert!(
+            svg.contains(">|</text>"),
+            "a typed pipe must stay text: {svg}"
+        );
+        assert!(
+            !svg.contains(">-</text>"),
+            "an ascii border hyphen is geometry: {svg}"
+        );
+        assert!(
+            !svg.contains(">+</text>"),
+            "an ascii border corner is geometry: {svg}"
+        );
+        assert!(
+            svg.matches("<rect ").count() >= 17,
+            "expected rects for the ascii border: {svg}"
+        );
+    }
+
     /// …and ordinary glyphs still go through `<text>`, or the exporter would have
     /// stopped being a text renderer rather than fixing one class of character.
     #[test]

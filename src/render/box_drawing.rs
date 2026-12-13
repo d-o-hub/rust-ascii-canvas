@@ -15,12 +15,14 @@
 //! broken in the other path.
 //!
 //! The border lines, corners, and common light junctions are synthesized. `-`,
-//! `|`, `+` and `*`, the `ascii` and `dotted` styles, deliberately keep their
-//! font glyphs: `dotted` is *meant* to break, and `|` is an ordinary character a
-//! user can type in text, so making it a full-height bar would change what they
-//! wrote. The mixed-weight junction codepoints are represented by the same
-//! connected light geometry at this cell size; this keeps pasted box art
-//! continuous instead of falling through to the `?` placeholder.
+//! `|`, `+` and `*`, the `ascii` and `dotted` styles, keep their font glyphs
+//! here: `dotted` is *meant* to break, and `|` is an ordinary character a user
+//! can type in text. The `ascii` style is instead handled contextually by
+//! [`crate::render::border_ink`], which synthesizes one of this table's glyphs
+//! only when the cell connects to a border neighbour. The mixed-weight junctions
+//! are represented by the same connected light geometry at this cell size; this
+//! keeps pasted box art continuous instead of falling through to the `?`
+//! placeholder.
 
 /// Cell width in device pixels, matching `GLYPH_WIDTH` in `web/constants.ts`.
 pub const CELL_W: i32 = 8;

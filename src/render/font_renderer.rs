@@ -112,37 +112,65 @@ impl FontAtlas {
             .or_else(|| self.glyph_indices.get(&'?'))
         {
             let glyph_offset = idx * self.glyph_width * self.glyph_height;
-            let color_f = [color[0] as f32, color[1] as f32, color[2] as f32];
+            let glyph_end = glyph_offset + self.glyph_width * self.glyph_height;
+            self.render_mask(
+                buffer,
+                buffer_width,
+                x,
+                y,
+                &self.data[glyph_offset..glyph_end],
+                color,
+            );
+        }
+    }
 
-            for gy in 0..self.glyph_height {
-                let buffer_y = y + gy;
-                let glyph_row_offset = glyph_offset + gy * self.glyph_width;
-                let buffer_row_start = (buffer_y * buffer_width + x) * 4;
+    /// Blit an 8x20 alpha mask with `color` into the pixel buffer.
+    ///
+    /// The contextual `ascii` border path supplies its own mask (see
+    /// [`crate::render::border_ink`]), so it uses the same blending as the atlas
+    /// instead of a second copy of this loop.
+    pub fn render_mask(
+        &self,
+        buffer: &mut [u8],
+        buffer_width: usize,
+        x: usize,
+        y: usize,
+        mask: &[u8],
+        color: [u8; 4],
+    ) {
+        if mask.len() < self.glyph_width * self.glyph_height {
+            return;
+        }
+        let color_f = [color[0] as f32, color[1] as f32, color[2] as f32];
 
-                for gx in 0..self.glyph_width {
-                    let mask = self.data[glyph_row_offset + gx];
-                    if mask > 0 {
-                        let pixel_idx = buffer_row_start + gx * 4;
+        for gy in 0..self.glyph_height {
+            let buffer_y = y + gy;
+            let glyph_row_offset = gy * self.glyph_width;
+            let buffer_row_start = (buffer_y * buffer_width + x) * 4;
 
-                        if pixel_idx + 3 < buffer.len() {
-                            let effective_alpha = (mask as f32 / 255.0) * (color[3] as f32 / 255.0);
-                            if effective_alpha >= 1.0 {
-                                buffer[pixel_idx..pixel_idx + 3].copy_from_slice(&color[0..3]);
-                            } else {
-                                let inv_alpha = 1.0 - effective_alpha;
+            for gx in 0..self.glyph_width {
+                let alpha = mask[glyph_row_offset + gx];
+                if alpha > 0 {
+                    let pixel_idx = buffer_row_start + gx * 4;
 
-                                buffer[pixel_idx] = (color_f[0] * effective_alpha
-                                    + buffer[pixel_idx] as f32 * inv_alpha)
-                                    as u8;
-                                buffer[pixel_idx + 1] = (color_f[1] * effective_alpha
-                                    + buffer[pixel_idx + 1] as f32 * inv_alpha)
-                                    as u8;
-                                buffer[pixel_idx + 2] = (color_f[2] * effective_alpha
-                                    + buffer[pixel_idx + 2] as f32 * inv_alpha)
-                                    as u8;
-                            }
-                            buffer[pixel_idx + 3] = 255;
+                    if pixel_idx + 3 < buffer.len() {
+                        let effective_alpha = (alpha as f32 / 255.0) * (color[3] as f32 / 255.0);
+                        if effective_alpha >= 1.0 {
+                            buffer[pixel_idx..pixel_idx + 3].copy_from_slice(&color[0..3]);
+                        } else {
+                            let inv_alpha = 1.0 - effective_alpha;
+
+                            buffer[pixel_idx] = (color_f[0] * effective_alpha
+                                + buffer[pixel_idx] as f32 * inv_alpha)
+                                as u8;
+                            buffer[pixel_idx + 1] = (color_f[1] * effective_alpha
+                                + buffer[pixel_idx + 1] as f32 * inv_alpha)
+                                as u8;
+                            buffer[pixel_idx + 2] = (color_f[2] * effective_alpha
+                                + buffer[pixel_idx + 2] as f32 * inv_alpha)
+                                as u8;
                         }
+                        buffer[pixel_idx + 3] = 255;
                     }
                 }
             }
@@ -326,15 +354,19 @@ mod tests {
     /// a 13px raster whose ink stops short of the cell. The atlas must ignore it.
     #[test]
     fn uploading_a_font_raster_cannot_break_a_box_drawing_glyph() {
-        let mut atlas = FontAtlas::new();
         // Exactly what a font gives at 13px in a 20px cell: rows 2..17 only.
         let mut dashed = vec![0u8; 8 * 20];
         for y in 2..17 {
             dashed[y * 8 + 2] = 255;
         }
-        atlas.update_glyph('│', &dashed);
+        // A junction must resist the same upload, or a pasted `┼` would trade its
+        // synthesized arms for a 13px font raster (and later the `?` fallback).
+        for ch in ['│', '┼'] {
+            let mut atlas = FontAtlas::new();
+            atlas.update_glyph(ch, &dashed);
 
-        assert_eq!(glyph(&atlas, '│'), glyph(&FontAtlas::new(), '│'));
+            assert_eq!(glyph(&atlas, ch), glyph(&FontAtlas::new(), ch));
+        }
     }
 
     /// …while an ordinary glyph still takes the uploaded bytes verbatim, or the
