@@ -47,13 +47,15 @@ test('the real parity claim passes', () => {
   assert.deepEqual(check(configs()), []);
 });
 
-for (const index of [0, 1]) {
-  test(`a removed rule fails in ${index === 0 ? 'root' : 'web'}`, () => {
+for (const workspace of ['root', 'web']) {
+  test(`a removed rule fails in ${workspace}`, () => {
     const cases = configs();
-    delete cases[index].config.rules['security/detect-object-injection'];
+    const target = cases.find((entry) => entry.workspace === workspace);
+    assert.ok(target, `missing ${workspace} fixture`);
+    delete target.config.rules['security/detect-object-injection'];
     const failures = check(cases);
     assert.equal(failures.length, 1);
-    assert.match(failures[0], new RegExp(`^${cases[index].workspace}: security/detect-object-injection`));
+    assert.ok(failures[0].startsWith(`${workspace}: security/detect-object-injection`));
   });
 }
 

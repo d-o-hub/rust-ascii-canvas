@@ -6,18 +6,19 @@
 // this check existed nothing failed when a later edit deleted one: the parity
 // itself had no guard, so the next pushed head was the first observer (L-018).
 //
-// The check reads the EFFECTIVE config for one probe file per workspace with
-// `eslint --print-config`. That is deliberately stronger than grepping the
-// config source: a rule that is configured only for a glob that matches no
-// file, or is set to "warn", does not count as enabled.
+// The check reads the EFFECTIVE config for one probe file per workspace through
+// ESLint's own API (`calculateConfigForFile`). That is deliberately stronger
+// than grepping the config source: a rule that is configured only for a glob
+// that matches no file, or is set to "warn", does not count as enabled.
 //
 // This is a list check, not a behaviour check. It notices that a config lost a
 // documented rule; proving the rule still fires stays a manual mutation test.
-import { spawnSync } from 'node:child_process';
 import console from 'node:console';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+
+import { ESLint } from 'eslint';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -55,17 +56,18 @@ export function check(effectiveConfigs, documented = DOCUMENTED) {
   const failures = [];
   if (documented.length === 0) failures.push('the documented rule list is empty');
   for (const { workspace, config } of effectiveConfigs) {
-    const rules = config?.rules ?? {};
+    // A Map keeps lookups by rule id away from object-key injection patterns.
+    const rules = new Map(Object.entries(config?.rules ?? {}));
     for (const { id } of documented) {
-      if (!(id in rules)) {
+      if (!rules.has(id)) {
         failures.push(`${workspace}: ${id} is not configured`);
-      } else if (severityOf(rules[id]) !== 2) {
-        failures.push(`${workspace}: ${id} is ${describe(rules[id])}, expected error`);
+      } else if (severityOf(rules.get(id)) !== 2) {
+        failures.push(`${workspace}: ${id} is ${describe(rules.get(id))}, expected error`);
       }
     }
     // ESLint 10's recommended set resolves blockScopedFunctions to 'allow',
     // which looks like parity but never fires on the pattern Codacy flags.
-    const inner = rules['no-inner-declarations'];
+    const inner = rules.get('no-inner-declarations');
     if (inner !== undefined && severityOf(inner) === 2) {
       const [, scope, options] = Array.isArray(inner) ? inner : [];
       if (scope !== 'functions' || options?.blockScopedFunctions !== 'disallow') {
@@ -79,30 +81,19 @@ export function check(effectiveConfigs, documented = DOCUMENTED) {
   return failures;
 }
 
-function loadEffectiveConfig({ workspace, cwd, probe }) {
-  const binary = path.join(cwd, 'node_modules', '.bin', 'eslint');
-  const result = spawnSync(binary, ['--print-config', probe], {
-    cwd,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (result.error) throw new Error(`${workspace}: cannot run ${binary}: ${result.error.message}`);
-  if (result.status !== 0) {
-    throw new Error(
-      `${workspace}: eslint --print-config ${probe} exited ${result.status}: ${(result.stderr || '').trim()}`,
-    );
-  }
+async function loadEffectiveConfig({ workspace, cwd, probe }) {
   try {
-    return { workspace, config: JSON.parse(result.stdout) };
-  } catch {
-    throw new Error(`${workspace}: --print-config did not return JSON`);
+    const config = await new ESLint({ cwd }).calculateConfigForFile(probe);
+    return { workspace, config };
+  } catch (error) {
+    throw new Error(`${workspace}: cannot resolve ${probe}: ${error.message}`, { cause: error });
   }
 }
 
-function main() {
+async function main() {
   let effectiveConfigs;
   try {
-    effectiveConfigs = PROBES.map(loadEffectiveConfig);
+    effectiveConfigs = await Promise.all(PROBES.map(loadEffectiveConfig));
   } catch (error) {
     console.error(`[ERROR] ESLint rule-family parity cannot be verified: ${error.message}`);
     console.error(
@@ -131,5 +122,5 @@ function main() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  process.exit(main());
+  process.exitCode = await main();
 }

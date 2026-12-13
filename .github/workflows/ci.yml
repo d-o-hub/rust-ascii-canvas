@@ -409,8 +409,8 @@ jobs:
 
       # Parity is itself a control (L-018): deleting one of the documented
       # ids from either config must fail here, not only on the required Codacy
-      # check after a push. `--print-config` reads the effective rules, so a
-      # rule configured for a glob that matches no file also fails.
+      # check after a push. `calculateConfigForFile` reads the effective rules,
+      # so a rule configured for a glob that matches no file also fails.
       - name: ESLint rule-family parity
         run: node scripts/check-eslint-parity.mjs
 

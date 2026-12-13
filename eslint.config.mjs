@@ -56,7 +56,11 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['**/*.ts'],
+    // `.mjs` is in scope because the Node harness scripts use that extension and
+    // Codacy analyses them too. With only `**/*.ts` here, the security plugin ran
+    // on none of them — the same L-017 file-type gap one level down. Each rule is
+    // self-gating, so this costs nothing on scripts that never touch those APIs.
+    files: ['**/*.ts', '**/*.mjs'],
     plugins: { security },
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
