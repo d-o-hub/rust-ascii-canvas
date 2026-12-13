@@ -49,10 +49,10 @@ const STEM_Y: i32 = 7;
 /// `╭` from `┌` in both the atlas and the SVG.
 const ROUND_R: i32 = 2;
 
-const UP: u8 = 1;
-const DOWN: u8 = 2;
-const LEFT: u8 = 4;
-const RIGHT: u8 = 8;
+pub(crate) const UP: u8 = 1;
+pub(crate) const DOWN: u8 = 2;
+pub(crate) const LEFT: u8 = 4;
+pub(crate) const RIGHT: u8 = 8;
 
 const LIGHT: u8 = 0;
 const DOUBLE: u8 = 1;
@@ -124,6 +124,19 @@ fn offsets(weight: u8) -> &'static [i32] {
         HEAVY => &[0, 1],
         _ => &[0],
     }
+}
+
+/// The light, unrounded glyph with exactly `arms`.
+///
+/// `SPECS` lists the canonical light shapes first, so a mixed-weight duplicate
+/// (`╞` has the same arms as `├`) never wins. [`crate::render::border_ink`] uses
+/// this to turn an inferred arm set into a table glyph; `None` means the table
+/// has no such shape (a single arm, or no arm at all).
+pub(crate) fn glyph_for_arms(arms: u8) -> Option<char> {
+    SPECS
+        .iter()
+        .find(|&&(_, a, style)| a == arms && style == LIGHT)
+        .map(|&(ch, _, _)| ch)
 }
 
 /// The rectangles that make up `ch`, in cell units.

@@ -160,7 +160,9 @@ font glyph. What changed is where the decision is made: `src/render/border_ink.r
 treats a `-`/`|`/`+` cell as border ink only when an ascii border neighbour
 connects to it, maps the inferred arms back to the table glyph with the same
 topology (`+` with down and right arms is `┌`), and both the canvas pixel buffer
-and the SVG exporter render that glyph through the existing geometry. The `.asc`
+and the SVG exporter render that glyph through the existing geometry. The lookup
+is `box_drawing::glyph_for_arms`, so `SPECS` stays the only place the shapes are
+written down. The `.asc`
 format is unchanged: the neighbour test is what survives a reload, because the
 characters are the only record. Mixed styles are not inferred — an ascii `-` next
 to a Unicode `│` keeps its font glyph.

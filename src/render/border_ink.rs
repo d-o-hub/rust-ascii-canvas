@@ -1,27 +1,24 @@
 //! Contextual geometry for the `ascii` border style.
 //!
-//! `-`, `|` and `+` are ordinary text, so [`crate::render::box_drawing`] never synthesizes them
+//! `-`, `|` and `+` are ordinary text, so [`box_drawing`] never synthesizes them
 //! from the codepoint alone; that would restyle every typed pipe. The `ascii`
 //! style stores exactly those characters, and after an `.asc` round-trip they are
 //! the only record of the border, so the renderer decides from the neighbourhood:
 //! a cell that connects to another ascii border character is border ink, and a
 //! cell with no connected neighbour keeps its font glyph.
 //!
-//! The geometry stays in one place. This module maps an inferred arm set back to
-//! the glyph with the same topology (`+` with down and right arms is `┌`), so the
-//! canvas and the SVG exporter consume [`box_drawing`] exactly as they do for the
-//! Unicode styles. Both render paths go through [`geometry_char`].
+//! The geometry stays in one place. [`box_drawing::glyph_for_arms`] maps an
+//! inferred arm set back to the glyph with the same topology (`+` with down and
+//! right arms is `┌`), so the canvas and the SVG exporter consume [`box_drawing`]
+//! exactly as they do for the Unicode styles. Both render paths go through
+//! [`geometry_char`].
 //!
 //! Mixed styles are deliberately not inferred: an ascii `-` next to a Unicode
 //! `│` keeps its font glyph. That is the pre-existing behaviour; this module only
 //! closes the measured `ascii` rectangle defect.
 
+use super::box_drawing::{self, DOWN, LEFT, RIGHT, UP};
 use crate::core::grid::Grid;
-
-const UP: u8 = 1;
-const DOWN: u8 = 2;
-const LEFT: u8 = 4;
-const RIGHT: u8 = 8;
 
 /// The four orthogonal neighbours of a cell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,39 +43,6 @@ fn arms_of(ch: char) -> Option<u8> {
     }
 }
 
-/// The glyph with the same arm topology, or `None` for a shape the table lacks.
-///
-/// A single arm is intentionally absent: an ascii border normally ends in a `+`
-/// corner, and synthesizing a stub where the table has no glyph would invent
-/// geometry. Those cells keep their font glyph.
-fn char_for_arms(arms: u8) -> Option<char> {
-    if arms == (LEFT | RIGHT) {
-        Some('─')
-    } else if arms == (UP | DOWN) {
-        Some('│')
-    } else if arms == (DOWN | RIGHT) {
-        Some('┌')
-    } else if arms == (DOWN | LEFT) {
-        Some('┐')
-    } else if arms == (UP | RIGHT) {
-        Some('└')
-    } else if arms == (UP | LEFT) {
-        Some('┘')
-    } else if arms == (UP | DOWN | RIGHT) {
-        Some('├')
-    } else if arms == (UP | DOWN | LEFT) {
-        Some('┤')
-    } else if arms == (DOWN | LEFT | RIGHT) {
-        Some('┬')
-    } else if arms == (UP | LEFT | RIGHT) {
-        Some('┴')
-    } else if arms == (UP | DOWN | LEFT | RIGHT) {
-        Some('┼')
-    } else {
-        None
-    }
-}
-
 /// The glyph to synthesize for an ascii border cell, from its four neighbours.
 ///
 /// Each neighbour contributes an arm only when it is itself ascii border ink
@@ -88,41 +52,21 @@ fn char_for_arms(arms: u8) -> Option<char> {
 pub fn geometry_char(ch: char, neighbours: Neighbours) -> Option<char> {
     let own = arms_of(ch)?;
     let mut arms = 0;
-
-    if own & UP != 0
-        && neighbours
-            .up
-            .and_then(arms_of)
-            .is_some_and(|a| a & DOWN != 0)
-    {
-        arms |= UP;
+    for (direction, opposite, neighbour) in [
+        (UP, DOWN, neighbours.up),
+        (DOWN, UP, neighbours.down),
+        (LEFT, RIGHT, neighbours.left),
+        (RIGHT, LEFT, neighbours.right),
+    ] {
+        if own & direction != 0
+            && neighbour
+                .and_then(arms_of)
+                .is_some_and(|a| a & opposite != 0)
+        {
+            arms |= direction;
+        }
     }
-    if own & DOWN != 0
-        && neighbours
-            .down
-            .and_then(arms_of)
-            .is_some_and(|a| a & UP != 0)
-    {
-        arms |= DOWN;
-    }
-    if own & LEFT != 0
-        && neighbours
-            .left
-            .and_then(arms_of)
-            .is_some_and(|a| a & RIGHT != 0)
-    {
-        arms |= LEFT;
-    }
-    if own & RIGHT != 0
-        && neighbours
-            .right
-            .and_then(arms_of)
-            .is_some_and(|a| a & LEFT != 0)
-    {
-        arms |= RIGHT;
-    }
-
-    char_for_arms(arms)
+    box_drawing::glyph_for_arms(arms)
 }
 
 /// [`geometry_char`] for a cell in a grid, skipping invisible cells.
@@ -211,16 +155,11 @@ mod tests {
             None,
             "the dotted style must stay broken"
         );
-    }
-
-    #[test]
-    fn mapped_glyphs_come_from_the_geometry_table() {
-        for ch in ['─', '│', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'] {
-            assert!(
-                crate::render::box_drawing::rects_for(ch).is_some(),
-                "{ch} is not in the geometry table"
-            );
-        }
+        assert_eq!(
+            geometry_char('-', n(Some('│'), None, None, None)),
+            None,
+            "a Unicode neighbour is not inferred"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Clean committed-artwork export, independent of the interactive pixel buffer.
 
 use super::{render_api::parse_hex_color, AsciiEditor};
-use crate::render::{border_ink, box_drawing};
+use crate::render::{border_ink, CellInk};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -22,28 +22,18 @@ impl AsciiEditor {
         }
         for (x, y, cell) in grid.iter_with_coords() {
             if cell.is_visible() {
-                match border_ink::geometry_char_in_grid(&grid, x, y) {
-                    Some(glyph) => {
-                        let mask = box_drawing::rasterize(glyph)
-                            .expect("border_ink returns glyphs from the geometry table");
-                        self.font_atlas.render_mask(
-                            &mut pixels,
-                            width,
-                            x as usize * 8,
-                            y as usize * 20,
-                            &mask,
-                            fg,
-                        );
-                    }
-                    None => self.font_atlas.render_glyph(
-                        &mut pixels,
-                        width,
-                        x as usize * 8,
-                        y as usize * 20,
-                        cell.ch,
-                        fg,
-                    ),
-                }
+                let ink = CellInk {
+                    ch: cell.ch,
+                    geometry: border_ink::geometry_char_in_grid(&grid, x, y),
+                };
+                self.font_atlas.render_cell(
+                    &mut pixels,
+                    width,
+                    x as usize * 8,
+                    y as usize * 20,
+                    ink,
+                    fg,
+                );
             }
         }
         pixels

@@ -12,5 +12,5 @@ mod metrics;
 
 pub use canvas_renderer::CanvasRenderer;
 pub use dirty_rect::{DirtyRect, DirtyTracker};
-pub use font_renderer::FontAtlas;
+pub use font_renderer::{CellInk, FontAtlas};
 pub use metrics::{FontMetrics, MeasureResult};

@@ -10,6 +10,16 @@
 use super::box_drawing;
 use std::collections::HashMap;
 
+/// Ink for one cell: its own character, or a table glyph when the border path
+/// inferred one from the `ascii` style's neighbours.
+#[derive(Clone, Copy, Debug)]
+pub struct CellInk {
+    /// The cell's character, used when `geometry` is `None`.
+    pub ch: char,
+    /// Geometry-table glyph to draw instead of `ch`, if any.
+    pub geometry: Option<char>,
+}
+
 /// An 8x20 monospace bitmap font.
 pub struct FontAtlas {
     /// Glyph width in pixels
@@ -177,11 +187,32 @@ impl FontAtlas {
         }
     }
 
+    /// Render one cell.
+    ///
+    /// `ink.geometry` comes from [`crate::render::border_ink`]; `None` keeps the
+    /// atlas glyph for `ink.ch`. Both branches blit through [`Self::render_mask`],
+    /// so an ascii border cell looks exactly like its Unicode counterpart.
+    pub fn render_cell(
+        &self,
+        buffer: &mut [u8],
+        buffer_width: usize,
+        x: usize,
+        y: usize,
+        ink: CellInk,
+        color: [u8; 4],
+    ) {
+        match ink.geometry.and_then(box_drawing::rasterize) {
+            Some(mask) => self.render_mask(buffer, buffer_width, x, y, &mask, color),
+            None => self.render_glyph(buffer, buffer_width, x, y, ink.ch, color),
+        }
+    }
+
     /// Draw `ch` into an 8x20 alpha buffer.
     ///
     /// Box-drawing glyphs are absent by design: they are synthesized by
-    /// [`super::box_drawing`] and never reach here. The `|`, `-` and `+` arms are
-    /// the ASCII and dotted border styles, which stay font glyphs.
+    /// [`super::box_drawing`] and never reach here. `|`, `-` and `+` keep their
+    /// font glyph here; the ascii border may replace one contextually at render
+    /// time, while the dotted style keeps its breaks.
     fn render_glyph_placeholder(glyph_data: &mut [u8], ch: char) {
         match ch {
             ' ' => {}
