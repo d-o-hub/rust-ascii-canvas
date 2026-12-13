@@ -41,7 +41,7 @@ if [[ ! -x "$BIN" ]]; then
   exit 127
 fi
 
-VERSION_JSON="$($BIN version --format json 2>/dev/null)" || {
+VERSION_JSON="$("$BIN" version --format json 2>/dev/null)" || {
   echo "[UNVERIFIED] unable to query do-harness version from $BIN." >&2
   echo "  FIX: install v$EXPECTED_VERSION and run bash scripts/check-do-harness.sh." >&2
   exit 127
