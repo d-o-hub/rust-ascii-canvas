@@ -98,6 +98,28 @@ mod clipboard_tests {
         );
     }
 
+    /// Pasted junctions were once absent from `SPECS`, so a document containing
+    /// one dashed vertically in the SVG. They are geometry now: no `<text>` for
+    /// any of them, and every arm becomes at least one `<rect>`.
+    #[test]
+    fn test_export_svg_draws_junctions_as_geometry() {
+        let mut canvas = AsciiEditor::new(8, 2);
+        for (x, ch) in ['├', '┤', '┬', '┴', '┼'].into_iter().enumerate() {
+            canvas.state.grid.set_char(x as i32, 0, ch);
+        }
+        let svg = canvas.export_svg();
+        assert!(!svg.contains("<text"), "{svg}");
+        for ch in ['├', '┤', '┬', '┴', '┼'] {
+            assert!(!svg.contains(ch), "{ch} is still exported as text");
+        }
+        // Three arms for each tee, four for the cross: 16 glyph rects plus the
+        // background. A missing `SPECS` entry would remove a junction's rects.
+        assert!(
+            svg.matches("<rect ").count() >= 17,
+            "expected rects for all five junctions: {svg}"
+        );
+    }
+
     /// …and ordinary glyphs still go through `<text>`, or the exporter would have
     /// stopped being a text renderer rather than fixing one class of character.
     #[test]

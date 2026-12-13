@@ -116,7 +116,20 @@ pre-existing and both narrower than ISSUE-001:
 
 Neither is folded into this PR, because each is a wider artifact-visible change
 than border continuity. Both are recorded as follow-ups in
-[FOLLOW_UPS.md](../FOLLOW_UPS.md). Note also why neither was caught earlier:
+[FOLLOW_UPS.md](../FOLLOW_UPS.md).
+
+## Addendum (2026-12-13): junction coverage closed
+
+The first bullet above no longer applies. Commit `4b81b5f` added the five light
+junctions (`├ ┤ ┬ ┴ ┼`) and the seven mixed-weight tees to `box_drawing::SPECS`
+**and** to both atlas sets (`FontAtlas::new`'s fixed list and
+`web/render.ts:uploadFontAtlas`), which is the "both sets in one commit" change
+the bullet said was missing. What remained was evidence, not code: the retained
+canvas assertion now pastes the five junctions and checks that each glyph's stem
+axes are inked end to end (`e2e/box-drawing-continuity.spec.ts`), and
+`src/wasm/helpers_tests.rs` asserts the SVG emits `<rect>` geometry for all five.
+The second bullet (`ascii` border style) and the wider note — any character
+outside the atlas set still renders as `?` — are unchanged. Note also why neither was caught earlier:
 `e2e/tools-drawing.spec.ts:399` "All border styles draw correctly" **asserted
 nothing** — it selected all six styles, drew a rectangle for each and
 screenshotted. A test named as coverage for the thing that broke cannot be the
