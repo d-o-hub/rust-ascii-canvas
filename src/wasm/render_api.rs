@@ -4,7 +4,7 @@ use wasm_bindgen::prelude::*;
 
 use super::bindings::AsciiEditor;
 use crate::core::ascii_export::ExportOptions;
-use crate::render::box_drawing;
+use crate::render::{border_ink, box_drawing, CellInk};
 use crate::wasm::render_bridge::{
     export_ascii, get_dirty_render_commands, get_render_commands, get_render_commands_full,
     needs_redraw, request_full_redraw,
@@ -59,7 +59,12 @@ impl AsciiEditor {
                         // Box-drawing glyphs are primitives, not text: no font
                         // size is both tall enough to bridge a row and narrow
                         // enough to stay on its stem axis. Dogfood ISSUE-001.
-                        match box_drawing::svg_rects_for(cell.ch, px, py, char_width, line_height) {
+                        // The ascii style is contextual: only a `-`/`|`/`+` that
+                        // connects to a border neighbour becomes geometry.
+                        let glyph =
+                            border_ink::geometry_char_in_grid(&composite, x as i32, y as i32)
+                                .unwrap_or(cell.ch);
+                        match box_drawing::svg_rects_for(glyph, px, py, char_width, line_height) {
                             Some(rects) => svg.push_str(&rects),
                             None => {
                                 let escaped = escape_xml_char(cell.ch);
@@ -306,55 +311,69 @@ impl AsciiEditor {
         // 3. Render grid composite glyphs that fall inside the dirty rect using sparse lookup
         for gy in dirty.y1..=dirty.y2 {
             for gx in dirty.x1..=dirty.x2 {
-                let mut composite_cell = None;
-                let active = self.layer_stack.active_index();
-                for i in (0..self.layer_stack.len()).rev() {
-                    let layer = self
-                        .layer_stack
-                        .get(i)
-                        .expect("index comes from the stack length");
-                    if !layer.is_visible() {
-                        continue;
-                    }
-                    let grid = if i == active {
-                        &self.state.grid
-                    } else {
-                        layer.grid()
-                    };
-                    if let Some(cell) = grid.get(gx, gy) {
-                        if cell.is_visible() {
-                            composite_cell = Some(*cell);
-                            break;
-                        }
-                    }
-                }
-
-                if let Some(cell) = composite_cell {
-                    self.font_atlas.render_glyph(
-                        &mut self.pixel_buffer,
-                        buffer_width,
-                        gx as usize * glyph_w,
-                        gy as usize * glyph_h,
-                        cell.ch,
-                        fg_color,
-                    );
-                }
+                let Some(ch) = self.visible_char_at(gx, gy) else {
+                    continue;
+                };
+                let neighbours = border_ink::Neighbours {
+                    left: self.visible_char_at(gx - 1, gy),
+                    right: self.visible_char_at(gx + 1, gy),
+                    up: self.visible_char_at(gx, gy - 1),
+                    down: self.visible_char_at(gx, gy + 1),
+                };
+                let ink = CellInk {
+                    ch,
+                    geometry: border_ink::geometry_char(ch, neighbours),
+                };
+                self.font_atlas.render_cell(
+                    &mut self.pixel_buffer,
+                    buffer_width,
+                    gx as usize * glyph_w,
+                    gy as usize * glyph_h,
+                    ink,
+                    fg_color,
+                );
             }
         }
 
-        // 4. Render preview ops that fall inside the dirty rect
+        // 4. Render preview ops that fall inside the dirty rect. The preview
+        // overlay takes part in the same inference, so an ascii drag does not
+        // turn dashed on release.
         let preview_color = [86, 156, 214, 179]; // rgba(86, 156, 214, 0.7)
-        for op in &self.preview_ops {
-            if op.cell.is_visible() && dirty.contains(op.x, op.y) {
-                self.font_atlas.render_glyph(
-                    &mut self.pixel_buffer,
-                    buffer_width,
-                    op.x as usize * glyph_w,
-                    op.y as usize * glyph_h,
-                    op.cell.ch,
-                    preview_color,
+        let preview_draws: Vec<(i32, i32, char, Option<char>)> = self
+            .preview_ops
+            .iter()
+            .filter(|op| op.cell.is_visible() && dirty.contains(op.x, op.y))
+            .map(|op| {
+                let (x, y, ch) = (op.x, op.y, op.cell.ch);
+                let at = |dx: i32, dy: i32| {
+                    self.preview_ops
+                        .iter()
+                        .find(|p| p.x == dx && p.y == dy && p.cell.is_visible())
+                        .map(|p| p.cell.ch)
+                        .or_else(|| self.visible_char_at(dx, dy))
+                };
+                let geometry = border_ink::geometry_char(
+                    ch,
+                    border_ink::Neighbours {
+                        left: at(x - 1, y),
+                        right: at(x + 1, y),
+                        up: at(x, y - 1),
+                        down: at(x, y + 1),
+                    },
                 );
-            }
+                (x, y, ch, geometry)
+            })
+            .collect();
+        for (x, y, ch, geometry) in preview_draws {
+            let ink = CellInk { ch, geometry };
+            self.font_atlas.render_cell(
+                &mut self.pixel_buffer,
+                buffer_width,
+                x as usize * glyph_w,
+                y as usize * glyph_h,
+                ink,
+                preview_color,
+            );
         }
 
         // Update metric counters to track if we did a full or dirty rect render
@@ -401,5 +420,37 @@ impl AsciiEditor {
     /// Marks a cell as dirty for benchmarking purposes.
     pub fn mark_cell_dirty_for_bench(&mut self, x: i32, y: i32) {
         self.dirty_tracker.mark_dirty(x, y);
+    }
+
+    /// Topmost visible character at a cell across the layer stack.
+    ///
+    /// The `ascii` border inference needs the same composite the renderer
+    /// draws, including neighbour cells, without allocating a full grid per
+    /// frame.
+    fn visible_char_at(&self, x: i32, y: i32) -> Option<char> {
+        if !self.state.grid.in_bounds(x, y) {
+            return None;
+        }
+        let active = self.layer_stack.active_index();
+        for i in (0..self.layer_stack.len()).rev() {
+            let layer = self
+                .layer_stack
+                .get(i)
+                .expect("index comes from the stack length");
+            if !layer.is_visible() {
+                continue;
+            }
+            let grid = if i == active {
+                &self.state.grid
+            } else {
+                layer.grid()
+            };
+            if let Some(cell) = grid.get(x, y) {
+                if cell.is_visible() {
+                    return Some(cell.ch);
+                }
+            }
+        }
+        None
     }
 }

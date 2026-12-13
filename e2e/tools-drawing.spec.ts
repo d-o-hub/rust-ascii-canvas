@@ -391,18 +391,16 @@ test.describe('Edge Cases', () => {
         await page.screenshot({ path: 'test-results/edge-undo.png' });
     });
 
-    // Continuity is asserted per style and taken from ADR-048's measured
-    // behaviour, not assumed uniform: `dotted` is the user's choice of a broken
-    // line, and `ascii` keeps `-`/`|` on font glyphs (the atlas is keyed per
-    // codepoint, so synthesizing `|` would restyle every typed pipe). The
-    // `gaps > 0` pin below means a future change that makes either continuous
-    // must be a deliberate edit to this test.
+    // Continuity is asserted per style. `ascii` is continuous because its `-`/`|`
+    // cells are rendered through `border_ink` when they connect to a border
+    // neighbour, while a typed pipe keeps its font glyph. `dotted` stays broken
+    // on purpose, so the `gaps > 0` pin below makes a future change deliberate.
     for (const [style, mustBeContinuous] of [
         ['single', true],
         ['double', true],
         ['heavy', true],
         ['rounded', true],
-        ['ascii', false],
+        ['ascii', true],
         ['dotted', false],
     ] as const) {
         test(`${style} border style renders with its documented continuity`, async ({ page }) => {

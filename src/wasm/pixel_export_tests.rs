@@ -46,6 +46,81 @@ fn clean_pixels_match_canvas_theme_atlas_and_visible_composite() {
     assert_eq!(editor.needs_redraw(), needs_redraw);
 }
 
+fn luma_at(pixels: &[u8], width: usize, x: usize, y: usize) -> u32 {
+    let i = (y * width + x) * 4;
+    let r = pixels[i] as u32;
+    let g = pixels[i + 1] as u32;
+    let b = pixels[i + 2] as u32;
+    (r + g + b) / 3
+}
+
+/// The `ascii` style stores `+ - |`, which the atlas treats as text. The
+/// border-aware path must still render one unbroken line on both axes, in the
+/// canvas buffer and in the clean export alike.
+#[test]
+fn ascii_border_is_continuous_on_both_axes() {
+    let mut editor = AsciiEditor::new(8, 5);
+    let ops = [
+        (0, 0, '+'),
+        (1, 0, '-'),
+        (2, 0, '-'),
+        (3, 0, '+'),
+        (0, 1, '|'),
+        (3, 1, '|'),
+        (0, 2, '+'),
+        (1, 2, '-'),
+        (2, 2, '-'),
+        (3, 2, '+'),
+    ]
+    .map(|(x, y, ch)| DrawOp::new(x, y, ch));
+    editor.commit_ops(&ops);
+    editor.render_to_pixel_buffer();
+
+    let width = editor.state.grid.width() * 8;
+    // The left border's vertical stem: from the top-left corner's crossbar down
+    // to the bottom-left corner's crossbar.
+    for y in 7..=47 {
+        assert!(
+            luma_at(&editor.pixel_buffer, width, 3, y) > 100,
+            "left border row {y} is un-inked"
+        );
+    }
+    // The top border's horizontal stem runs from the top-left corner's stem
+    // (cell 0, column 3) to the top-right corner's stem (cell 3, column 27).
+    // The corner cells have no arm towards the outside, so column 0 is empty.
+    for x in 3..=27 {
+        assert!(
+            luma_at(&editor.pixel_buffer, width, x, 7) > 100,
+            "top border column {x} is un-inked"
+        );
+    }
+    assert_eq!(
+        editor.export_pixel_buffer(),
+        editor.pixel_buffer,
+        "the clean export must use the same border-aware path"
+    );
+}
+
+/// A typed pipe has no border neighbour, so it must keep the atlas glyph rather
+/// than becoming a full-height synthesized stem.
+#[test]
+fn typed_pipe_stays_on_the_font_path() {
+    let mut editor = AsciiEditor::new(8, 3);
+    editor.commit_ops(&[DrawOp::new(2, 1, '|')]);
+    editor.render_to_pixel_buffer();
+
+    let width = editor.state.grid.width() * 8;
+    let cell_x = 2 * 8;
+    let cell_y = 20;
+    let stem_rows = (0..20)
+        .filter(|&dy| luma_at(&editor.pixel_buffer, width, cell_x + 3, cell_y + dy) > 100)
+        .count();
+    assert!(
+        stem_rows < 20,
+        "a lone pipe rendered as a border stem in {stem_rows} of 20 rows"
+    );
+}
+
 #[test]
 fn export_excludes_live_unfinished_stroke_without_cancelling_it() {
     let mut editor = AsciiEditor::new(4, 2);

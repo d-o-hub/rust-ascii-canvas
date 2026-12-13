@@ -15,12 +15,14 @@
 //! broken in the other path.
 //!
 //! The border lines, corners, and common light junctions are synthesized. `-`,
-//! `|`, `+` and `*`, the `ascii` and `dotted` styles, deliberately keep their
-//! font glyphs: `dotted` is *meant* to break, and `|` is an ordinary character a
-//! user can type in text, so making it a full-height bar would change what they
-//! wrote. The mixed-weight junction codepoints are represented by the same
-//! connected light geometry at this cell size; this keeps pasted box art
-//! continuous instead of falling through to the `?` placeholder.
+//! `|`, `+` and `*`, the `ascii` and `dotted` styles, keep their font glyphs
+//! here: `dotted` is *meant* to break, and `|` is an ordinary character a user
+//! can type in text. The `ascii` style is instead handled contextually by
+//! [`crate::render::border_ink`], which synthesizes one of this table's glyphs
+//! only when the cell connects to a border neighbour. The mixed-weight junctions
+//! are represented by the same connected light geometry at this cell size; this
+//! keeps pasted box art continuous instead of falling through to the `?`
+//! placeholder.
 
 /// Cell width in device pixels, matching `GLYPH_WIDTH` in `web/constants.ts`.
 pub const CELL_W: i32 = 8;
@@ -47,10 +49,10 @@ const STEM_Y: i32 = 7;
 /// `╭` from `┌` in both the atlas and the SVG.
 const ROUND_R: i32 = 2;
 
-const UP: u8 = 1;
-const DOWN: u8 = 2;
-const LEFT: u8 = 4;
-const RIGHT: u8 = 8;
+pub(crate) const UP: u8 = 1;
+pub(crate) const DOWN: u8 = 2;
+pub(crate) const LEFT: u8 = 4;
+pub(crate) const RIGHT: u8 = 8;
 
 const LIGHT: u8 = 0;
 const DOUBLE: u8 = 1;
@@ -122,6 +124,19 @@ fn offsets(weight: u8) -> &'static [i32] {
         HEAVY => &[0, 1],
         _ => &[0],
     }
+}
+
+/// The light, unrounded glyph with exactly `arms`.
+///
+/// `SPECS` lists the canonical light shapes first, so a mixed-weight duplicate
+/// (`╞` has the same arms as `├`) never wins. [`crate::render::border_ink`] uses
+/// this to turn an inferred arm set into a table glyph; `None` means the table
+/// has no such shape (a single arm, or no arm at all).
+pub(crate) fn glyph_for_arms(arms: u8) -> Option<char> {
+    SPECS
+        .iter()
+        .find(|&&(_, a, style)| a == arms && style == LIGHT)
+        .map(|&(ch, _, _)| ch)
 }
 
 /// The rectangles that make up `ch`, in cell units.

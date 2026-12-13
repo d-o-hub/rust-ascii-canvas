@@ -164,3 +164,26 @@ dashing measured above.)
     `test_export_svg_keeps_text_for_ordinary_glyphs` stays green, and the
     failure message prints the defect verbatim: `<text x="0" y="0" …>┌</text>`,
     `<text x="8.4" y="0" …>─</text>` … at `font-size="14px"` on a 20px pitch.
+
+## Addendum (2026-12-13): the `ascii` border style is contextual, not raster
+
+This closes the second bullet under Consequences. `-`, `|` and `+` still have no
+entry in `SPECS` — `rects_for` returns `None` for them, so a typed pipe keeps its
+font glyph. What changed is where the decision is made: `src/render/border_ink.rs`
+treats a `-`/`|`/`+` cell as border ink only when an ascii border neighbour
+connects to it, maps the inferred arms back to the table glyph with the same
+topology (`+` with down and right arms is `┌`), and both the canvas pixel buffer
+and the SVG exporter render that glyph through the existing geometry. The lookup
+is `box_drawing::glyph_for_arms`, so `SPECS` stays the only place the shapes are
+written down. The `.asc`
+format is unchanged: the neighbour test is what survives a reload, because the
+characters are the only record. Mixed styles are not inferred — an ascii `-` next
+to a Unicode `│` keeps its font glyph.
+
+Coverage moved with the behaviour: the per-style assertion in
+`e2e/tools-drawing.spec.ts` now expects `ascii` to be continuous on both axes
+(it previously pinned the measured break count), `dotted` keeps its `gaps > 0`
+pin, and `src/wasm/pixel_export_tests.rs` asserts an unbroken canvas buffer on
+both axes plus that a lone typed pipe is not a stem. Mutation check: making
+`geometry_char` return `None` for every cell turns the `ascii` browser assertion
+red and green again after restore.

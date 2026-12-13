@@ -10,6 +10,16 @@
 use super::box_drawing;
 use std::collections::HashMap;
 
+/// Ink for one cell: its own character, or a table glyph when the border path
+/// inferred one from the `ascii` style's neighbours.
+#[derive(Clone, Copy, Debug)]
+pub struct CellInk {
+    /// The cell's character, used when `geometry` is `None`.
+    pub ch: char,
+    /// Geometry-table glyph to draw instead of `ch`, if any.
+    pub geometry: Option<char>,
+}
+
 /// An 8x20 monospace bitmap font.
 pub struct FontAtlas {
     /// Glyph width in pixels
@@ -112,48 +122,97 @@ impl FontAtlas {
             .or_else(|| self.glyph_indices.get(&'?'))
         {
             let glyph_offset = idx * self.glyph_width * self.glyph_height;
-            let color_f = [color[0] as f32, color[1] as f32, color[2] as f32];
+            let glyph_end = glyph_offset + self.glyph_width * self.glyph_height;
+            self.render_mask(
+                buffer,
+                buffer_width,
+                x,
+                y,
+                &self.data[glyph_offset..glyph_end],
+                color,
+            );
+        }
+    }
 
-            for gy in 0..self.glyph_height {
-                let buffer_y = y + gy;
-                let glyph_row_offset = glyph_offset + gy * self.glyph_width;
-                let buffer_row_start = (buffer_y * buffer_width + x) * 4;
+    /// Blit an 8x20 alpha mask with `color` into the pixel buffer.
+    ///
+    /// The contextual `ascii` border path supplies its own mask (see
+    /// [`crate::render::border_ink`]), so it uses the same blending as the atlas
+    /// instead of a second copy of this loop.
+    pub fn render_mask(
+        &self,
+        buffer: &mut [u8],
+        buffer_width: usize,
+        x: usize,
+        y: usize,
+        mask: &[u8],
+        color: [u8; 4],
+    ) {
+        if mask.len() < self.glyph_width * self.glyph_height {
+            return;
+        }
+        let color_f = [color[0] as f32, color[1] as f32, color[2] as f32];
 
-                for gx in 0..self.glyph_width {
-                    let mask = self.data[glyph_row_offset + gx];
-                    if mask > 0 {
-                        let pixel_idx = buffer_row_start + gx * 4;
+        for gy in 0..self.glyph_height {
+            let buffer_y = y + gy;
+            let glyph_row_offset = gy * self.glyph_width;
+            let buffer_row_start = (buffer_y * buffer_width + x) * 4;
 
-                        if pixel_idx + 3 < buffer.len() {
-                            let effective_alpha = (mask as f32 / 255.0) * (color[3] as f32 / 255.0);
-                            if effective_alpha >= 1.0 {
-                                buffer[pixel_idx..pixel_idx + 3].copy_from_slice(&color[0..3]);
-                            } else {
-                                let inv_alpha = 1.0 - effective_alpha;
+            for gx in 0..self.glyph_width {
+                let alpha = mask[glyph_row_offset + gx];
+                if alpha > 0 {
+                    let pixel_idx = buffer_row_start + gx * 4;
 
-                                buffer[pixel_idx] = (color_f[0] * effective_alpha
-                                    + buffer[pixel_idx] as f32 * inv_alpha)
-                                    as u8;
-                                buffer[pixel_idx + 1] = (color_f[1] * effective_alpha
-                                    + buffer[pixel_idx + 1] as f32 * inv_alpha)
-                                    as u8;
-                                buffer[pixel_idx + 2] = (color_f[2] * effective_alpha
-                                    + buffer[pixel_idx + 2] as f32 * inv_alpha)
-                                    as u8;
-                            }
-                            buffer[pixel_idx + 3] = 255;
+                    if pixel_idx + 3 < buffer.len() {
+                        let effective_alpha = (alpha as f32 / 255.0) * (color[3] as f32 / 255.0);
+                        if effective_alpha >= 1.0 {
+                            buffer[pixel_idx..pixel_idx + 3].copy_from_slice(&color[0..3]);
+                        } else {
+                            let inv_alpha = 1.0 - effective_alpha;
+
+                            buffer[pixel_idx] = (color_f[0] * effective_alpha
+                                + buffer[pixel_idx] as f32 * inv_alpha)
+                                as u8;
+                            buffer[pixel_idx + 1] = (color_f[1] * effective_alpha
+                                + buffer[pixel_idx + 1] as f32 * inv_alpha)
+                                as u8;
+                            buffer[pixel_idx + 2] = (color_f[2] * effective_alpha
+                                + buffer[pixel_idx + 2] as f32 * inv_alpha)
+                                as u8;
                         }
+                        buffer[pixel_idx + 3] = 255;
                     }
                 }
             }
         }
     }
 
+    /// Render one cell.
+    ///
+    /// `ink.geometry` comes from [`crate::render::border_ink`]; `None` keeps the
+    /// atlas glyph for `ink.ch`. Both branches blit through [`Self::render_mask`],
+    /// so an ascii border cell looks exactly like its Unicode counterpart.
+    pub fn render_cell(
+        &self,
+        buffer: &mut [u8],
+        buffer_width: usize,
+        x: usize,
+        y: usize,
+        ink: CellInk,
+        color: [u8; 4],
+    ) {
+        match ink.geometry.and_then(box_drawing::rasterize) {
+            Some(mask) => self.render_mask(buffer, buffer_width, x, y, &mask, color),
+            None => self.render_glyph(buffer, buffer_width, x, y, ink.ch, color),
+        }
+    }
+
     /// Draw `ch` into an 8x20 alpha buffer.
     ///
     /// Box-drawing glyphs are absent by design: they are synthesized by
-    /// [`super::box_drawing`] and never reach here. The `|`, `-` and `+` arms are
-    /// the ASCII and dotted border styles, which stay font glyphs.
+    /// [`super::box_drawing`] and never reach here. `|`, `-` and `+` keep their
+    /// font glyph here; the ascii border may replace one contextually at render
+    /// time, while the dotted style keeps its breaks.
     fn render_glyph_placeholder(glyph_data: &mut [u8], ch: char) {
         match ch {
             ' ' => {}
