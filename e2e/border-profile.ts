@@ -266,3 +266,70 @@ export async function cellCentre(page: Page, cellX: number, cellY: number): Prom
 export async function waitForPaint(page: Page): Promise<void> {
     await waitForRender(page);
 }
+
+/** Brightness along the two stem axes of one cell. */
+export type CellInk = {
+    /** One value per cell column, sampled on the horizontal stem row. */
+    row: number[];
+    /** One value per cell row, sampled on the vertical stem column. */
+    col: number[];
+};
+
+/**
+ * Read the ink on the two stem axes of specific cells, straight from the canvas.
+ *
+ * The axes are the geometry contract in `src/render/box_drawing.rs`: vertical
+ * stems sit at column 3 of 8, horizontal stems at row 7 of 20. A synthesized
+ * junction inks both of its axes end to end; the `?` fallback glyph inks
+ * neither, which is what makes this usable as the pasted-junction assertion.
+ *
+ * Coordinates are derived the same way as {@link borderProfile}: the pitch from
+ * `window.charWidth` / `window.lineHeight`, the offset from the published pan and
+ * zoom, and the device scale from the backing store. A cell-local pixel centre
+ * maps to a device pixel with `floor`, because `round` sends column 7 of an
+ * 8-px cell to the first pixel of the next cell at a scale of 1.
+ */
+export async function cellInk(
+    page: Page,
+    cells: { x: number; y: number }[]
+): Promise<CellInk[]> {
+    return page.evaluate(
+        ({ cells }) => {
+            const canvas = document.querySelector<HTMLCanvasElement>('#canvas');
+            if (!canvas) throw new Error('no #canvas to sample');
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('no 2d context on #canvas');
+
+            const box = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / box.width;
+            const scaleY = canvas.height / box.height;
+            const cw = window.charWidth ?? 8;
+            const lh = window.lineHeight ?? 20;
+            const zoom = window.editor?.zoom ?? 1;
+            const pan = window.editor?.pan ?? [0, 0];
+
+            const full = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            const luminanceAt = (x: number, y: number): number => {
+                if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return 0;
+                const i = (y * canvas.width + x) * 4;
+                return (
+                    0.2126 * (full.at(i) ?? 0) +
+                    0.7152 * (full.at(i + 1) ?? 0) +
+                    0.0722 * (full.at(i + 2) ?? 0)
+                );
+            };
+
+            const at = (cell: { x: number; y: number }, lx: number, ly: number): number => {
+                const x = Math.floor((pan[0] + (cell.x * cw + lx + 0.5) * zoom) * scaleX);
+                const y = Math.floor((pan[1] + (cell.y * lh + ly + 0.5) * zoom) * scaleY);
+                return Math.round(luminanceAt(x, y));
+            };
+
+            return cells.map((cell) => ({
+                row: Array.from({ length: 8 }, (_, lx) => at(cell, lx, 7)),
+                col: Array.from({ length: 20 }, (_, ly) => at(cell, 3, ly)),
+            }));
+        },
+        { cells }
+    );
+}
