@@ -99,6 +99,7 @@ export default tseslint.config(
       // running it on a file with no `parserOptions.project` makes ESLint abort, not
       // pass — so `playwright.config.ts`, the only root `.ts` outside `e2e/`, is
       // outside its reach until a root tsconfig exists. Covered set: `e2e/**/*.ts`.
+      // `scripts/check-eslint-parity.mjs` fails if this line is removed.
       '@typescript-eslint/no-confusing-void-expression': 'error',
     },
   }

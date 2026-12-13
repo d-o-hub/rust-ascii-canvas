@@ -27,7 +27,9 @@ DIRECT = {'architecture': ['bash scripts/check-architecture.sh', 'python3 script
           'security-npm': ['bash scripts/npm-audit.sh'],
           'wasm': ['pnpm run build:wasm', 'pnpm run check-size'],
           'web': ['python3 scripts/wasm-freshness.py --check', 'pnpm exec tsc --noEmit',
-                  'node --test scripts/test-playwright-config.mjs'],
+                  'node --test scripts/test-playwright-config.mjs',
+                  'node scripts/check-eslint-parity.mjs',
+                  'node --test scripts/test-eslint-parity.mjs'],
            'e2e': ['python3 scripts/wasm-freshness.py --check', 'pnpm run build:web',
                    'PRODUCTION_E2E: 1'],
            'harness': ['bash scripts/check-do-harness.sh', 'bash scripts/test-do-harness.sh']}
