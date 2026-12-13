@@ -326,15 +326,19 @@ mod tests {
     /// a 13px raster whose ink stops short of the cell. The atlas must ignore it.
     #[test]
     fn uploading_a_font_raster_cannot_break_a_box_drawing_glyph() {
-        let mut atlas = FontAtlas::new();
         // Exactly what a font gives at 13px in a 20px cell: rows 2..17 only.
         let mut dashed = vec![0u8; 8 * 20];
         for y in 2..17 {
             dashed[y * 8 + 2] = 255;
         }
-        atlas.update_glyph('│', &dashed);
+        // A junction must resist the same upload, or a pasted `┼` would trade its
+        // synthesized arms for a 13px font raster (and later the `?` fallback).
+        for ch in ['│', '┼'] {
+            let mut atlas = FontAtlas::new();
+            atlas.update_glyph(ch, &dashed);
 
-        assert_eq!(glyph(&atlas, '│'), glyph(&FontAtlas::new(), '│'));
+            assert_eq!(glyph(&atlas, ch), glyph(&FontAtlas::new(), ch));
+        }
     }
 
     /// …while an ordinary glyph still takes the uploaded bytes verbatim, or the
