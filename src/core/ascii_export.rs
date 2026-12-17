@@ -93,18 +93,20 @@ fn export_in_bounds(
 
     for y in min_y..=max_y {
         let mut line = String::new();
+        let mut remaining = max_line_width;
 
         if options.line_numbers {
             for ch in format!("{:4} | ", y + 1).chars() {
-                if line.chars().count() >= max_line_width {
+                if remaining == 0 {
                     break;
                 }
                 line.push(ch);
+                remaining -= 1;
             }
         }
 
         for x in min_x..=max_x {
-            if line.chars().count() >= max_line_width {
+            if remaining == 0 {
                 break;
             }
             let ch = grid.get(x, y).map(|c| c.ch).unwrap_or(' ');
@@ -113,6 +115,7 @@ fn export_in_bounds(
             } else {
                 ch
             });
+            remaining -= 1;
         }
 
         // A rectangular export deliberately retains trailing spaces. Trimming is only
