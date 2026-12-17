@@ -86,3 +86,8 @@ harness = false
 name = "pixel_buffer_bench"
 path = "benches/pixel_buffer_bench.rs"
 harness = false
+
+[[bench]]
+name = "ascii_export_bench"
+path = "benches/ascii_export_bench.rs"
+harness = false
