@@ -38,4 +38,10 @@ Auto-merge is armed with `gh pr merge <PR> --auto --squash`; the ruleset require
 
 ## Related issues
 
-<!-- e.g. Closes #123 -->
+<!--
+Use a closing keyword to close an issue on merge:
+  Closes #123 / Fixes #123 / Resolves #123
+Use "Refs #123" to reference an issue without closing it.
+Only issues in this repository are closed; cross-repo references (owner/repo#123)
+are never acted on.
+-->

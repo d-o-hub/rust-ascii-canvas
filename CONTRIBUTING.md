@@ -113,7 +113,9 @@ Details: `agents-docs/architecture.md`. File size target: ≤500 lines (known de
 2. Keep `gate:fast` green while iterating; `gate:full` before review
 3. Version bumps: edit `VERSION` (single source), then run `./scripts/propagate-version.sh`
 4. Fill `.github/PULL_REQUEST_TEMPLATE.md` honestly
-5. Link issues (`Closes #…`)
+5. Link issues: use `Closes #…` / `Fixes #…` / `Resolves #…` to close an issue on
+   merge, or `Refs #…` to reference one without closing it. GitHub's built-in
+   closing keywords handle this — no custom automation is needed.
 6. Call out harness/CI/doc changes in the PR body
 
 ## Areas to contribute
