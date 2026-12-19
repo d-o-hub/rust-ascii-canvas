@@ -141,7 +141,9 @@ jobs:
             "$eligible" "$release_worthy" "$commits" "$FORCE_RELEASE"
           if [ "$bump" = "held-rename" ]; then
             printf "hold: rename-confirmation — a rename of a shipped surface since the last release tag awaits human confirmation, so no version is proposed. Confirm it by landing a commit with a \`Rename-Confirmed:\` trailer (or a \`!\` breaking subject) on the renaming commit; the next gate then derives the breaking bump.\n"
-            printf 'rename_path=%s\n' "${{ steps.derive.outputs.rename_path }}"
+            rename_path="$(printf '%s' "$report" | jq -r '.rename_path // ""')"
+            printf 'rename_path=%s\n' "$rename_path" >> "$GITHUB_OUTPUT"
+            printf 'rename detected: %s\n' "$rename_path"
           fi
       - name: Apply the bump
         if: steps.derive.outputs.eligible == 'true'

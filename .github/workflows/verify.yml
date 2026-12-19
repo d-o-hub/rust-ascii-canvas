@@ -121,7 +121,7 @@ jobs:
 
   verify:
     name: Verify
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
@@ -170,9 +170,10 @@ jobs:
       - name: Install wasm-pack and binaryen
         run: |
           cargo install wasm-pack --version 0.13.1 --locked
+          cd "$RUNNER_TEMP"
           wget -q https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz
           tar xzf binaryen-version_123-x86_64-linux.tar.gz
-          echo "$(pwd)/binaryen-version_123/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/binaryen-version_123/bin" >> "$GITHUB_PATH"
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile

@@ -60,7 +60,7 @@ sys.exit(int((cwd / 'bandit-status').read_text()))
         return subprocess.run(['python3', 'scripts/bandit-check.py'],
                               cwd=self.root, env=self.env, text=True, capture_output=True)
 
-    def actionlint(self, payload, status=0, version='1.6.26'):
+    def actionlint(self, payload, status=0, version='1.7.7'):
         (self.root / 'actionlint-payload').write_text(payload)
         (self.root / 'actionlint-status').write_text(str(status))
         (self.root / 'actionlint-version').write_text(version)
