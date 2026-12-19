@@ -102,9 +102,9 @@ def title_for(context: RunContext) -> str:
     return f"[{context.workflow}] {context.event} {context.event_ref} failed"
 
 
-def decide(open: list[dict], title: str, resolved: bool = False) -> tuple[str, int | None]:
+def decide(open_issues: list[dict], title: str, resolved: bool = False) -> tuple[str, int | None]:
     """Decide whether to create, comment, close, or do nothing."""
-    for issue in open:
+    for issue in open_issues:
         if issue.get("title") == title:
             return ("close" if resolved else "comment", issue.get("number"))
     if resolved:
