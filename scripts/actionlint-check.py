@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-PIN = '1.6.26'
+PIN = '1.7.7'
 ROOT = Path(__file__).resolve().parent.parent
 FIELDS = ('message', 'filepath', 'line', 'column', 'kind')
 

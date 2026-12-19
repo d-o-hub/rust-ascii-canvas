@@ -1,0 +1,57 @@
+name: contributor-reputation
+
+# Contributor reputation screen using the microsoft/agent-governance-toolkit
+# composite action. Triggered on new issues and pull requests.
+#
+# Trigger choice: `pull_request`, not `pull_request_target`. The target trigger
+# can stop creating runs on a repository, while `issues` and plain
+# `pull_request` runs start normally. `pull_request` from a fork gets a
+# read-only token and no secrets, which is exactly what this screen needs.
+
+on:
+  issues:
+    types: [opened]
+  pull_request:
+    types: [opened, reopened]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: >-
+    contributor-check-${{
+    github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  screen-author:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Contributor reputation check (microsoft AGT)
+        id: check
+        uses: microsoft/agent-governance-toolkit/.github/actions/contributor-check@c57d9d9a4849556a3c5347d359012d7a85bc3dfb # v5.0.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          checks: "profile,credential"
+          risk-threshold: "HIGH"
+
+      - name: Enforce fail-closed on high or unknown risk
+        if: steps.check.outputs.risk == 'HIGH' || steps.check.outputs.risk == ''
+        env:
+          RISK: ${{ steps.check.outputs.risk }}
+        run: |
+          echo "Contributor check returned risk level: ${RISK}"
+          echo "Fail-closed doctrine: High or unknown risk requires manual approval."
+          echo "Approval path: maintainer review, then close/reopen the PR to re-run this gate."
+          exit 1
+
+      - name: Post approval path on blocked PRs
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "screen-author blocked this PR (risk HIGH or unknown). Maintainer path: review, approve, then close/reopen to re-run the gate."

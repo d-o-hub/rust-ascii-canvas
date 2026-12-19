@@ -174,7 +174,7 @@ jobs:
       # hand. Installing here closes that L-017 gap (harness L-027).
       - name: Install actionlint (pinned)
         run: |
-          VERSION=1.6.26
+          VERSION=1.7.7
           ASSET="actionlint_${VERSION}_linux_amd64.tar.gz"
           cd /tmp
           curl -sSL -O "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/${ASSET}"

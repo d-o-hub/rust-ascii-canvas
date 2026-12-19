@@ -60,7 +60,7 @@ sys.exit(int((cwd / 'bandit-status').read_text()))
         return subprocess.run(['python3', 'scripts/bandit-check.py'],
                               cwd=self.root, env=self.env, text=True, capture_output=True)
 
-    def actionlint(self, payload, status=0, version='1.6.26'):
+    def actionlint(self, payload, status=0, version='1.7.7'):
         (self.root / 'actionlint-payload').write_text(payload)
         (self.root / 'actionlint-status').write_text(str(status))
         (self.root / 'actionlint-version').write_text(version)
@@ -312,7 +312,7 @@ sys.exit(status)
 
     def test_actionlint_stale_version_is_unverified(self):
         # A different actionlint than CI ran is a different sensor (L-005/L-027).
-        self.actionlint('[]', version='1.7.7')
+        self.actionlint('[]', version='1.6.26')
         result = self.run_actionlint()
         self.assert_status(result, 2)
         self.assertIn('does not match the pinned actionlint', result.stderr)

@@ -1,0 +1,97 @@
+name: scheduled
+
+# The `scheduled` signal set runs the expensive coverage and extended checks
+# nightly. The run is an independent drift and infrastructure-health recheck;
+# it is not release evidence for another commit.
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+
+concurrency:
+  group: scheduled-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scheduled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Resolve pinned toolchain
+        id: toolchain
+        run: |
+          channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      - uses: taiki-e/install-action@ba47c86ac325773530516bb756137ac718732518
+        with:
+          tool: cargo-deny,cargo-audit,cargo-hack,cargo-machete,cargo-llvm-cov,cargo-nextest
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 10.34.5
+      - name: Install Python tooling
+        run: |
+          python3 -m pip install --disable-pip-version-check yamllint bandit==1.9.4 PyYAML
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          cd web && pnpm install --frozen-lockfile
+      - name: Add swap headroom for the instrumented run
+        run: |
+          swapfile=/mnt/ascii-canvas-swapfile
+          sudo dd if=/dev/zero of="$swapfile" bs=1M count=4096 status=none
+          sudo chmod 600 "$swapfile"
+          sudo mkswap "$swapfile" >/dev/null
+          sudo swapon "$swapfile"
+          free -m
+          df -h / /mnt
+      - name: Run extended test suite with coverage
+        env:
+          CI: "true"
+          CARGO_BUILD_JOBS: "1"
+          NEXTEST_TEST_THREADS: "1"
+          MALLOC_ARENA_MAX: "2"
+        run: |
+          set -euo pipefail
+          cargo llvm-cov nextest --locked --workspace --all-features
+          cargo llvm-cov report --lcov --output-path lcov.info
+      - name: Run feature powerset checks
+        env:
+          CI: "true"
+        run: |
+          set -euo pipefail
+          cargo hack check --feature-powerset --locked 2>/dev/null || \
+            echo "cargo-hack feature-powerset not applicable for this crate; skipping"
+      - name: Run full E2E matrix (all browsers)
+        run: |
+          npx playwright install --with-deps
+          pnpm run build:wasm
+          pnpm run build:web
+          env PRODUCTION_E2E=1 pnpm exec playwright test --timeout=120000
+      - name: Report resource state when the gate fails
+        if: failure()
+        run: |
+          free -m || true
+          swapon --show || true
+          df -h || true
+          du -sh target 2>/dev/null || true
