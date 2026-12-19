@@ -110,11 +110,22 @@ jobs:
       RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
       MODE: ${{ needs.resolve.outputs.mode }}
     steps:
+      # Check out a ref the workflow trigger owns (main for dispatch, the
+      # pushed tag otherwise), never a job output. The next step moves the
+      # worktree to the resolved commit with git, so the payload is unchanged.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.resolve.outputs.release_sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Move the checkout to the resolved release commit
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "FAIL: resolved release commit '$RELEASE_SHA' is not a full SHA" >&2
+            exit 1
+          }
+          git checkout --detach --quiet "$RELEASE_SHA"
       - name: Assert the checkout is the resolved release commit
         run: |
           set -euo pipefail
@@ -259,17 +270,30 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Same shape as preflight: trigger-owned ref first, resolved commit via git.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.resolve.outputs.release_sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Move the checkout to the resolved release commit
+        env:
+          RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "FAIL: resolved release commit '$RELEASE_SHA' is not a full SHA" >&2
+            exit 1
+          }
+          git checkout --detach --quiet "$RELEASE_SHA"
       - name: Assert the checkout is the resolved release commit
+        env:
+          RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
         run: |
           set -euo pipefail
           head="$(git rev-parse HEAD)"
-          test "$head" = "${{ needs.resolve.outputs.release_sha }}" || {
-            echo "FAIL: checkout is $head, resolved release commit is ${{ needs.resolve.outputs.release_sha }}" >&2
+          test "$head" = "$RELEASE_SHA" || {
+            echo "FAIL: checkout is $head, resolved release commit is $RELEASE_SHA" >&2
             exit 1
           }
       - name: Resolve pinned toolchain
