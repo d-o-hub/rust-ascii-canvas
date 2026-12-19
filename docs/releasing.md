@@ -106,10 +106,10 @@ not by what the subject claims:
   Otherwise it applies the version with `release-derive.sh prepare`, pushes
   `release/vX.Y.Z`, and opens the pull request with the derived basis in its body.
 - `ship` starts the pipeline with
-  `gh workflow run release.yml -f tag=vX.Y.Z -f candidate_sha=<green main SHA>`
+  `gh workflow run release.yml -f tag=vX.Y.Z`
   and creates nothing itself: the tag is written by `release.yml`'s
   `tag-candidate` job, *after* strict preflight and the WASM build pass, and only
-  while `candidate_sha` is still the current green `main` commit.
+  while the resolved commit is still the current green `main` head.
 - A maintainer merges the release pull request. A pull request opened with
   `GITHUB_TOKEN` starts its checks in an **approval required** state, so that
   click is the one step the automation cannot take for itself.
@@ -122,9 +122,12 @@ not by what the subject claims:
 | trigger | mode | release commit | writes |
 |---|---|---|---|
 | `v*` tag push | `tagged` | the tag's peeled commit, which must equal the pushed commit | nothing before publication |
-| dispatch with `tag` + `candidate_sha` | `candidate` | `candidate_sha`: current `main`, with a successful `verify.yml` push run, and not yet tagged | creates `refs/tags/<tag>` after preflight and the build |
-| dispatch with `tag` | `tagged` (recovery) | the existing tag's peeled commit; the dispatch must run on `main` | nothing: an existing Release is reused only when it is immutable with exactly the expected assets |
-| dispatch with neither | `dry-run` | the dispatched commit | nothing, and `publish=true` is refused |
+| dispatch with `tag` naming a new tag | `candidate` | the current `main` head, with a successful `verify.yml` push run | creates `refs/tags/<tag>` after preflight and the build |
+| dispatch with `tag` naming an existing tag | `tagged` (recovery) | the existing tag's peeled commit; the dispatch must run on `main` | nothing: an existing Release is reused only when it is immutable with exactly the expected assets |
+| dispatch with no `tag` | `dry-run` | the current `main` head | nothing, and `publish=true` is refused |
+
+The release SHA is always derived from a git ref (the `main` head or a tag
+peel), never from a user-supplied value.
 
 Every payload checkout uses the resolved commit, while the control-plane scripts
 (`release_identity.py`, `release-notes.sh`, `release-impact-matrix.sh`) come from
@@ -171,7 +174,7 @@ For the normal manual override, dispatch `auto-release.yml` on `main` with
 
 ```bash
 gh workflow run auto-release.yml --ref main -f force=true
-gh workflow run release.yml --ref main -f tag=vX.Y.Z -f candidate_sha=<green-main-sha>
+gh workflow run release.yml --ref main -f tag=vX.Y.Z
 ```
 
 For a tag that already exists, dispatch the recovery path:

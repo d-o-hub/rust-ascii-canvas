@@ -23,14 +23,17 @@ name: release
 # Modes:
 #   - `v*` tag push -> `tagged`. The tag must peel to the pushed commit and the
 #     tag must equal the VERSION file.
-#   - dispatch with `tag` and `candidate_sha` -> `candidate`. The tag must not
-#     exist, `candidate_sha` must be the current `main` commit, and that commit
-#     needs a completed successful `verify.yml` *push* run on `main`.
-#   - dispatch with `tag` only -> `tagged` recovery. `main` is required, the tag
-#     must already exist, and its Release (if any) must be immutable with exactly
+#   - dispatch with `tag` naming a new tag -> `candidate`. The tag must not
+#     exist, and the current `main` head must have a completed successful
+#     `verify.yml` *push* run on `main`.
+#   - dispatch with `tag` naming an existing tag -> `tagged` recovery. `main`
+#     is required, and the tag's Release (if any) must be immutable with exactly
 #     the expected asset set.
-#   - dispatch with neither -> `dry-run`. Builds and verifies from the
-#     dispatched commit; never tags and never publishes.
+#   - dispatch with no `tag` -> `dry-run`. Builds and verifies from the `main`
+#     head; never tags and never publishes.
+#
+# The release SHA always comes from a git ref (the `main` head or a tag peel),
+# never from a user-supplied value, so no untrusted input reaches a checkout.
 on:
   push:
     tags: ["v*"]
@@ -38,10 +41,6 @@ on:
     inputs:
       tag:
         description: "Existing tag to recover (e.g. v0.1.6). Empty = dry run."
-        type: string
-        default: ""
-      candidate_sha:
-        description: "Full 40-hex main SHA to tag and release (candidate mode)."
         type: string
         default: ""
       publish:
@@ -75,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - name: Resolve the release mode
@@ -87,12 +86,11 @@ jobs:
           EVENT_REF: ${{ github.ref }}
           EVENT_SHA: ${{ github.sha }}
           TAG_INPUT: ${{ inputs.tag }}
-          CANDIDATE_INPUT: ${{ inputs.candidate_sha }}
           PUBLISH_INPUT: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           args=(--repo "$REPO" --event "$EVENT" --event-ref "$EVENT_REF" \
-            --event-sha "$EVENT_SHA" --tag "$TAG_INPUT" --candidate-sha "$CANDIDATE_INPUT")
+            --event-sha "$EVENT_SHA" --tag "$TAG_INPUT")
           if [ "$PUBLISH_INPUT" = "true" ]; then
             args+=(--publish)
           fi
@@ -349,7 +347,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - name: Create the candidate tag
@@ -404,7 +402,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - name: Prove the tag points at the release commit
@@ -440,7 +438,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           path: control-plane
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -593,7 +591,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           persist-credentials: false
       - name: Require every channel to be proved
         env:
@@ -641,7 +639,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           persist-credentials: false
       - name: File or update the release-failure issue
         env:

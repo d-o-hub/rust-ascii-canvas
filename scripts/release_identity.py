@@ -8,8 +8,8 @@ release payload itself is always checked out at the resolved `release_sha`.
 
 Four entry points, each fail-closed (an unreadable remote is never a verdict):
 
-  resolve          --repo --event --event-ref --event-sha --tag --candidate-sha
-                   [--publish]     -> JSON {mode, release_sha, release_tag}
+  resolve          --repo --event --event-ref --event-sha --tag [--publish]
+                   -> JSON {mode, release_sha, release_tag}
   require-main     --repo --sha     -> 0 only for the current, green `main` push
   receipt          --repo --tag     -> the tag when the release is complete,
                                        nothing when it is proved incomplete,
@@ -17,10 +17,11 @@ Four entry points, each fail-closed (an unreadable remote is never a verdict):
   existing-release --repo --tag     -> `absent` or `reusable`; refuses a draft,
                                        mutable, or differently-asseted release
 
-Modes: `dry-run` (a dispatch that names neither tag nor candidate; never
-publishes and never tags), `candidate` (a dispatch that names the already-green
-`main` commit the tag will point at), and `tagged` (a `v*` tag push, or a
-dispatch that names an existing tag for recovery).
+Modes: `dry-run` (a dispatch with no tag; never publishes and never tags),
+`candidate` (a dispatch naming a tag that does not yet exist; releases the
+current green `main` head), and `tagged` (a `v*` tag push, or a dispatch naming
+an existing tag for recovery). The release SHA always comes from a git ref —
+the `main` head or a tag peel — never from a user-supplied value.
 
 Ref queries are fully qualified (`refs/tags/<tag>`, `refs/heads/main`) and tags
 are peeled, so a branch that shares a tag's name can never be mistaken for it.
@@ -241,12 +242,15 @@ def resolve(
     event_ref: str,
     event_sha: str,
     tag: str,
-    candidate_sha: str,
     publish: bool,
     refs: GitRefs,
     api: GithubApi,
 ) -> dict[str, str]:
-    """Decide the mode, the exact commit to release, and the tag."""
+    """Decide the mode, the exact commit to release, and the tag.
+
+    The release SHA always comes from a git ref (main head or tag peel), never
+    from a user-supplied value, so no untrusted input can flow into a checkout.
+    """
     if event == "push":
         if not event_ref.startswith(TAG_PREFIX):
             raise Refusal(f"a push release must be a tag push, not {event_ref!r}")
@@ -254,8 +258,6 @@ def resolve(
         if tag and tag != pushed:
             raise Refusal(f"--tag {tag!r} disagrees with the pushed tag {pushed!r}")
         require_tag(pushed)
-        if candidate_sha:
-            raise Refusal("--candidate-sha is a dispatch input; a tag push names its own commit")
         return _tagged(pushed, event_sha, refs, api)
 
     if event != "workflow_dispatch":
@@ -264,12 +266,15 @@ def resolve(
         raise Refusal(f"a release dispatch must run on {MAIN_REF}, not {event_ref!r}")
     if publish and not tag:
         raise Refusal("--publish requires a tag; a dry run never publishes")
-    if candidate_sha:
-        return _candidate(tag, candidate_sha, refs, api)
-    if tag:
+    if not tag:
+        head = refs.commit_of_ref(MAIN_REF)
+        if head is None:
+            raise FactsError("refs/heads/main does not resolve")
+        return {"mode": "dry-run", "release_sha": head, "release_tag": ""}
+    require_tag(tag)
+    if refs.commit_of_ref(TAG_PREFIX + tag) is not None:
         return _tagged(tag, "", refs, api)
-    require_sha(event_sha, "the dispatched commit")
-    return {"mode": "dry-run", "release_sha": event_sha, "release_tag": ""}
+    return _candidate(tag, refs, api)
 
 
 def _tagged(tag: str, event_sha: str, refs: GitRefs, api: GithubApi) -> dict[str, str]:
@@ -287,20 +292,17 @@ def _tagged(tag: str, event_sha: str, refs: GitRefs, api: GithubApi) -> dict[str
     return {"mode": "tagged", "release_sha": peeled, "release_tag": tag}
 
 
-def _candidate(tag: str, candidate_sha: str, refs: GitRefs, api: GithubApi) -> dict[str, str]:
-    """A dispatch that names the green main commit the new tag will point at."""
+def _candidate(tag: str, refs: GitRefs, api: GithubApi) -> dict[str, str]:
+    """A dispatch for a new tag: release the current green main head."""
     require_tag(tag)
-    require_sha(candidate_sha, "the candidate commit")
-    if not api.green_main_push(candidate_sha):
-        raise Refusal(f"{candidate_sha} has no successful {VERIFY_WORKFLOW} push run on main")
     head = refs.commit_of_ref(MAIN_REF)
     if head is None:
         raise FactsError("refs/heads/main does not resolve")
-    if head != candidate_sha:
-        raise Refusal(f"main is at {head}, not the candidate {candidate_sha}")
+    if not api.green_main_push(head):
+        raise Refusal(f"{head} has no successful {VERIFY_WORKFLOW} push run on main")
     if refs.commit_of_ref(TAG_PREFIX + tag) is not None:
         raise Refusal(f"tag {tag} already exists; a candidate release never moves a tag")
-    return {"mode": "candidate", "release_sha": candidate_sha, "release_tag": tag}
+    return {"mode": "candidate", "release_sha": head, "release_tag": tag}
 
 
 def require_main(sha: str, refs: GitRefs, api: GithubApi) -> None:
@@ -362,7 +364,7 @@ def main(argv: list[str]) -> int:
 
     resolve_cmd = sub.add_parser("resolve", help="decide mode, release commit and tag")
     common(resolve_cmd)
-    for flag in ("--event", "--event-ref", "--event-sha", "--tag", "--candidate-sha"):
+    for flag in ("--event", "--event-ref", "--event-sha", "--tag"):
         resolve_cmd.add_argument(flag, default="")
     resolve_cmd.add_argument("--publish", action="store_true")
 
@@ -389,7 +391,6 @@ def main(argv: list[str]) -> int:
                 args.event_ref,
                 args.event_sha,
                 args.tag,
-                args.candidate_sha,
                 args.publish,
                 refs,
                 api,

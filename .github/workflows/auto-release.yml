@@ -352,5 +352,5 @@ jobs:
             echo "operator recovery for an existing tag (needs authorization): gh workflow run release.yml -f tag=$tag"
             exit 0
           fi
-          gh workflow run release.yml -f "tag=$tag" -f "candidate_sha=$EXPECTED_SHA"
-          echo "dispatched candidate release for $tag at $EXPECTED_SHA"
+          gh workflow run release.yml -f "tag=$tag"
+          echo "dispatched candidate release for $tag"
