@@ -160,9 +160,6 @@ groups_for_path() {
         package.json | pnpm-lock.yaml | pnpm-workspace.yaml)
             printf '%s\n' npm web
             ;;
-        web/package.json | web/pnpm-lock.yaml)
-            printf '%s\n' web
-            ;;
         README.md | CHANGELOG.md | docs/* | AGENTS.md | agents-docs/* | .agents/* | plans/* | CONTRIBUTING.md)
             printf '%s\n' docs
             ;;

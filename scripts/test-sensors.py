@@ -312,7 +312,7 @@ sys.exit(status)
 
     def test_actionlint_stale_version_is_unverified(self):
         # A different actionlint than CI ran is a different sensor (L-005/L-027).
-        self.actionlint('[]', version='1.7.7')
+        self.actionlint('[]', version='1.6.26')
         result = self.run_actionlint()
         self.assert_status(result, 2)
         self.assertIn('does not match the pinned actionlint', result.stderr)
