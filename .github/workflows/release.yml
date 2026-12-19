@@ -52,11 +52,6 @@ on:
 permissions:
   contents: read
 
-# Prevent cache poisoning: the release payload is a commit pin from
-# workflow_dispatch input, and a poisoned cache could be restored by a
-# privileged workflow. Read-only mode keeps restore benefit while refusing saves.
-cache-mode: read
-
 env:
   CARGO_BUILD_JOBS: "2"
   CARGO_INCREMENTAL: "0"
@@ -167,7 +162,6 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
       - uses: taiki-e/install-action@ba47c86ac325773530516bb756137ac718732518
         with:
           tool: cargo-deny,cargo-audit,cargo-nextest,shellcheck
@@ -295,9 +289,6 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          key: wasm-build
       - name: Install wasm-pack and binaryen
         run: |
           cargo install wasm-pack --version 0.13.1 --locked
