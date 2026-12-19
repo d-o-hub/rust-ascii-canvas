@@ -58,7 +58,6 @@ env:
 
 concurrency:
   group: release-${{ inputs.tag || format('dry-run-{0}', github.run_id) }}
-  queue: max
   cancel-in-progress: false
 
 jobs:
