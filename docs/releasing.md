@@ -53,6 +53,9 @@ the bump. `next` emits it as JSON, `eligible` applies the batch threshold, and
 | a subject that is not a conventional commit | patch |
 | docs, chore, test, refactor, ci, build, style, revert | nothing on its own |
 | a merge commit | nothing — the log is read with `--no-merges` |
+| a rename of a shipped surface (`src/`, `Cargo.toml`, `VERSION`, `web/src/`, `package.json`, `web/package.json`, `do-harness.toml`) with no `Rename-Confirmed:` trailer and no breaking marker in the range | `held-rename`: auto-release proposes nothing until a human confirms; once confirmed it is breaking → major at >= 1.0, minor at 0.x |
+| the same rename confirmed by a `Rename-Confirmed:` trailer or a `!`/`BREAKING CHANGE:` marker | breaking → major at >= 1.0, minor at 0.x |
+| an internal rename (tests, benches, docs, plans, scripts, .github, *.md, e2e) | nothing on its own |
 
 The batch threshold is 3 release-worthy commits. A maintainer may dispatch
 `auto-release.yml` with `force=true` to release a smaller batch, but the exact
@@ -61,6 +64,32 @@ main commit must still have a successful verify gate.
 Under [SemVer 2.0.0 §4](https://semver.org/spec/v2.0.0.html), version zero is
 initial development. This project uses `0.(y+1).0` for features and breaking
 changes once it reaches `0.1.0`.
+
+### Ambiguous changes: renames
+
+A rename can be read as either a breaking change or a harmless move depending on
+who reviews it, and a `refactor` or `fix` subject will not say which. The safe
+default is to treat a rename of a **shipped surface** as ambiguous until a human
+confirms it. Git's own rename detection (`git log -M`) over the same commit
+range as the bump finds the candidates; internal files (tests, docs, plans,
+scripts, tooling) are never considered. A candidate is classed by what moved,
+not by what the subject claims:
+
+- **Shipped surfaces:** `src/` (the Rust/WASM public API), `Cargo.toml`,
+  `Cargo.lock`, `VERSION`, `web/src/` (the web application), `package.json`,
+  `web/package.json`, and `do-harness.toml`.
+- **Unconfirmed rename** → `bump=held-rename`: auto-release opens no release
+  pull request, retires any stale proposal, and `ship` refuses to tag until the
+  rename is confirmed. A range that already derives as breaking is not held —
+  the rename then ships under the breaking bump.
+- **Confirmation** is a commit-level signal the hermetic derivation can see: a
+  `Rename-Confirmed:` trailer anywhere in the range, or a `!` breaking subject /
+  `BREAKING CHANGE:` footer on the renaming commit itself. Confirmed renames are
+  breaking: they force the major (minor at 0.x) bump exactly as a `!` subject
+  would.
+- To unblock a held release, push a commit adding `Rename-Confirmed:` to the
+  commit that performed the rename (or to a follow-up review commit); the next
+  main gate re-derives and proposes the breaking bump.
 
 ### What the automation does
 

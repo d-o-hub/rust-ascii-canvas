@@ -26,6 +26,16 @@
 #   - docs, chore, test, refactor, ci, etc.  -> nothing on its own
 #   - merge commits                          -> nothing (read with --no-merges)
 #
+# Rename detection:
+#   - A rename of a shipped surface (src/, Cargo.toml, VERSION, web/src/,
+#     package.json, web/package.json, do-harness.toml) with no `Rename-Confirmed:`
+#     trailer and no breaking marker in the range -> `held-rename`: no version
+#     is proposed until a human confirms.
+#   - A `Rename-Confirmed:` trailer anywhere in the range confirms the rename;
+#     it then ships as breaking (major at >= 1.0, minor at 0.x).
+#   - Internal renames (tests/, docs/, scripts/, .github/, *.md, etc.) never
+#     hold a release.
+#
 # Batch threshold: at least 3 release-worthy commits since the last tag, unless
 # --force is passed.
 
@@ -54,13 +64,14 @@ latest_tag() {
 class_of_subject() {
     local subject="$1" lowered
     lowered="$(printf '%s' "$subject" | tr '[:upper:]' '[:lower:]')"
-    if [[ "$lowered" =~ ^[a-z]+(\([^)]*\))?!: ]]; then
+    # Use grep -E for reliable regex matching (bash =~ has quoting issues with parens).
+    if printf '%s' "$lowered" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then
         printf 'breaking'
-    elif [[ "$lowered" =~ ^feat(\([^)]*\))?: ]]; then
+    elif printf '%s' "$lowered" | grep -qE '^feat(\([^)]*\))?:'; then
         printf 'feature'
-    elif [[ "$lowered" =~ ^(fix|perf)(\([^)]*\))?: ]]; then
+    elif printf '%s' "$lowered" | grep -qE '^(fix|perf)(\([^)]*\))?:'; then
         printf 'fix'
-    elif [[ "$lowered" =~ ^(docs|chore|test|refactor|ci|build|style|revert)(\([^)]*\))?: ]]; then
+    elif printf '%s' "$lowered" | grep -qE '^(docs|chore|test|refactor|ci|build|style|revert)(\([^)]*\))?:'; then
         printf 'none'
     else
         # A non-conventional subject is treated as a patch.
@@ -109,6 +120,107 @@ apply_bump() {
         patch) printf '%s.%s.%s' "$major" "$minor" "$((patch + 1))" ;;
         *) printf '%s' "$version" ;;
     esac
+}
+
+# --- Rename detection -------------------------------------------------------
+
+# Internal directories whose renames never affect consumers.
+INTERNAL_ROOTS=(tests benches docs plans agents-docs .agents .claude .github scripts examples vendor e2e .devcontainer .opencode)
+
+# is_internal_path <path> — true for a path that can never carry shipped surface.
+is_internal_path() {
+    local path="$1" root
+    case "$path" in
+        *.md) return 0 ;;
+    esac
+    for root in "${INTERNAL_ROOTS[@]}"; do
+        case "$path" in
+            "$root"/*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# shipped_surface_path <path> — true for a path whose rename can break a
+# consumer contract. For rust-ascii-canvas the shipped surfaces are:
+#   - src/           (the Rust/WASM public API)
+#   - Cargo.toml, Cargo.lock, VERSION (package manifest and version)
+#   - web/src/       (the web application source)
+#   - package.json, web/package.json (npm package manifests)
+#   - do-harness.toml (harness contract)
+# Everything else — tests, benches, docs, scripts, CI, internal modules — is
+# not a consumer contract, so its renames do not hold a release.
+shipped_surface_path() {
+    local path="$1"
+    case "$path" in
+        Cargo.toml|Cargo.lock|VERSION|do-harness.toml|package.json|web/package.json)
+            return 0
+            ;;
+        src/*|web/src/*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+# detect_renames <range> — scan for unconfirmed shipped-surface renames.
+# Prints "true <old> -> <new>" for the first unconfirmed rename, or "false".
+# Internal-file renames never register. The confirmation marker is range-level:
+# a `Rename-Confirmed:` trailer in a follow-up review commit is the natural way
+# a human approves a rename.
+detect_renames() {
+    local range="$1" line rest old new
+    local unconfirmed=false first_path=""
+    while IFS= read -r line; do
+        case "$line" in
+            R*)
+                rest="${line#R}"
+                # Skip the similarity score (e.g. "100\told\tnew")
+                rest="${rest#*$'\t'}"
+                old="${rest%%$'\t'*}"
+                new="${rest#*$'\t'}"
+                # Both sides internal: never registers.
+                if is_internal_path "$old" && is_internal_path "$new"; then
+                    continue
+                fi
+                if shipped_surface_path "$old" || shipped_surface_path "$new"; then
+                    unconfirmed=true
+                    if [ -z "$first_path" ]; then
+                        first_path="$old -> $new"
+                    fi
+                fi
+                ;;
+        esac
+    done < <(git log --no-merges --format=%H --name-status -M "$range" 2>/dev/null)
+    if [ "$unconfirmed" = true ]; then
+        printf 'true %s\n' "$first_path"
+    else
+        printf 'false\n'
+    fi
+}
+
+# has_rename_trailer <range> — true when any commit body in the range carries
+# a `Rename-Confirmed:` trailer.
+has_rename_trailer() {
+    local range="$1" body
+    while IFS= read -r body; do
+        case "$body" in
+            Rename-Confirmed:*) return 0 ;;
+        esac
+    done < <(git log --no-merges --format=%b "$range" 2>/dev/null)
+    return 1
+}
+
+# has_breaking_footer <range> — true when any commit body in the range carries
+# a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer.
+has_breaking_footer() {
+    local range="$1" body
+    while IFS= read -r body; do
+        case "$body" in
+            'BREAKING CHANGE:'*|'BREAKING-CHANGE:'*) return 0 ;;
+        esac
+    done < <(git log --no-merges --format=%b "$range" 2>/dev/null)
+    return 1
 }
 
 cmd_next() {
@@ -169,11 +281,21 @@ cmd_next() {
 
     local commits=0 release_worthy=0 breaking=false feature=false fix=false
     local classes=()
-    local hash subject class
+    local hash subject body class
     while IFS= read -r hash; do
         [ -n "$hash" ] || continue
         subject="$(git log --format=%s -n 1 "$hash")"
+        body="$(git log --format=%b -n 1 "$hash")"
         class="$(class_of_subject "$subject")"
+        # Check the commit body for BREAKING CHANGE: / BREAKING-CHANGE: footers.
+        while IFS= read -r line; do
+            case "$line" in
+                'BREAKING CHANGE:'*|'BREAKING-CHANGE:'*)
+                    class="breaking"
+                    break
+                    ;;
+            esac
+        done <<<"$body"
         classes+=("$class")
         commits=$((commits + 1))
         case "$class" in
@@ -183,21 +305,50 @@ cmd_next() {
         esac
     done < <(git log --no-merges --format='%H' "$range")
 
+    # --- Rename detection ---------------------------------------------------
+    local rename_result rename_unconfirmed=false rename_path=""
+    rename_result="$(detect_renames "$range")"
+    case "$rename_result" in
+        true\ *)
+            rename_unconfirmed=true
+            rename_path="${rename_result#true }"
+            ;;
+    esac
+
+    local rename_trailer=false
+    if has_rename_trailer "$range"; then
+        rename_trailer=true
+    fi
+
+    # A confirmed rename (Rename-Confirmed: trailer anywhere in the range)
+    # ships as breaking.
+    if [ "$rename_unconfirmed" = true ] && [ "$rename_trailer" = true ]; then
+        breaking=true
+        release_worthy=$((release_worthy + 1))
+        classes+=("breaking")
+    fi
+
     local highest bump next=""
     highest="$(max_class "${classes[@]:-none}")"
     bump="$(bump_type "$highest" "$current")"
-    if [ "$bump" != "none" ]; then
+
+    # An unconfirmed shipped-surface rename with no breaking marker holds the
+    # release: no version is proposed until a human confirms.
+    if [ "$rename_unconfirmed" = true ] && [ "$breaking" = false ]; then
+        bump="held-rename"
+        next=""
+    elif [ "$bump" != "none" ]; then
         next="$(apply_bump "$current" "$bump")"
     fi
 
     if [ "$format" = "json" ]; then
-        printf '{"basis":"%s","current":"%s","bump":"%s","next":"%s","commits":%s,"release_worthy":%s,"breaking":%s,"feature":%s,"fix":%s}\n' \
+        printf '{"basis":"%s","current":"%s","bump":"%s","next":"%s","commits":%s,"release_worthy":%s,"breaking":%s,"feature":%s,"fix":%s,"rename_unconfirmed":%s,"rename_path":"%s"}\n' \
             "${basis:-none}" "$current" "$bump" "$next" "$commits" "$release_worthy" \
-            "$breaking" "$feature" "$fix"
+            "$breaking" "$feature" "$fix" "$rename_unconfirmed" "$rename_path"
     else
-        printf 'basis=%s\ncurrent=%s\nbump=%s\nnext=%s\ncommits=%s\nrelease_worthy=%s\nbreaking=%s\nfeature=%s\nfix=%s\n' \
+        printf 'basis=%s\ncurrent=%s\nbump=%s\nnext=%s\ncommits=%s\nrelease_worthy=%s\nbreaking=%s\nfeature=%s\nfix=%s\nrename_unconfirmed=%s\nrename_path=%s\n' \
             "${basis:-none}" "$current" "$bump" "$next" "$commits" "$release_worthy" \
-            "$breaking" "$feature" "$fix"
+            "$breaking" "$feature" "$fix" "$rename_unconfirmed" "$rename_path"
     fi
 }
 

@@ -57,6 +57,9 @@ tag by `scripts/release-derive.sh next`:
 | non-conventional subject | patch |
 | docs, chore, test, refactor, ci, build, style, revert | nothing on its own |
 | merge commit | nothing (read with `--no-merges`) |
+| rename of a shipped surface without `Rename-Confirmed:` trailer | `held-rename` (no version proposed until confirmed) |
+| rename of a shipped surface with `Rename-Confirmed:` trailer | breaking → major at >= 1.0, minor at 0.x |
+| internal rename (tests, docs, scripts, *.md) | nothing on its own |
 
 Pre-1.0, the minor is the major bump — the same convention the release
 derivation applies. The move from `0.0.x` to `0.1.0` is a deliberate decision,
