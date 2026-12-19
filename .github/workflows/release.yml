@@ -52,6 +52,11 @@ on:
 permissions:
   contents: read
 
+# Prevent cache poisoning: the release payload is a commit pin from
+# workflow_dispatch input, and a poisoned cache could be restored by a
+# privileged workflow. Read-only mode keeps restore benefit while refusing saves.
+cache-mode: read
+
 env:
   CARGO_BUILD_JOBS: "2"
   CARGO_INCREMENTAL: "0"
