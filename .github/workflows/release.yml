@@ -1,361 +1,683 @@
-name: Release
+name: release
 
+# Publishing contract for rust-ascii-canvas. One trust chain: proof before the
+# tag, the tag before the Release, a verified immutable Release before the
+# completion receipt.
+#
+#   resolve      decides the mode and the exact commit every later job checks
+#                out. It runs from the workflow source (the dispatched ref) so a
+#                pipeline fix applies to an older tag, while the payload is
+#                always the resolved `release_sha`.
+#   preflight    strict verification for `release_sha`: version pins agree,
+#                tag matches VERSION, full sensor suite green.
+#   build        WASM artifact built and optimized with wasm-opt.
+#   tag-candidate (candidate mode only) creates `refs/tags/<tag>` at
+#                `release_sha` after re-proving that `release_sha` is still the
+#                current green main commit.
+#   tag-ready    read-only: `refs/tags/<tag>^{commit} == release_sha`.
+#   release      creates the GitHub Release with the WASM asset + checksums.
+#   verify-published  consumer-side proof: the Release's own assets verify.
+#   release-complete  posts `release/verified/<tag>` on `release_sha`.
+#   report-failure    files a GitHub issue when the run is red.
+#
+# Modes:
+#   - `v*` tag push -> `tagged`. The tag must peel to the pushed commit and the
+#     tag must equal the VERSION file.
+#   - dispatch with `tag` naming a new tag -> `candidate`. The tag must not
+#     exist, and the current `main` head must have a completed successful
+#     `verify.yml` *push* run on `main`.
+#   - dispatch with `tag` naming an existing tag -> `tagged` recovery. `main`
+#     is required, and the tag's Release (if any) must be immutable with exactly
+#     the expected asset set.
+#   - dispatch with no `tag` -> `dry-run`. Builds and verifies from the `main`
+#     head; never tags and never publishes.
+#
+# The release SHA always comes from a git ref (the `main` head or a tag peel),
+# never from a user-supplied value, so no untrusted input reaches a checkout.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
-      dry_run:
-        description: 'Dry run (no actual release)'
-        required: false
-        default: 'false'
+      tag:
+        description: "Existing tag to recover (e.g. v0.1.6). Empty = dry run."
         type: string
+        default: ""
+      publish:
+        description: "Deprecated safety switch; publishing still requires tag"
+        type: boolean
+        default: false
 
 permissions:
-  {}
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+
+concurrency:
+  group: release-${{ inputs.tag || format('dry-run-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
-  guard-rails:
-    name: Guard Rails
+  resolve:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
+      statuses: read
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      is_dry_run: ${{ inputs.dry_run }}
+      mode: ${{ steps.resolve.outputs.mode }}
+      release_sha: ${{ steps.resolve.outputs.release_sha }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           fetch-depth: 0
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          toolchain: stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: "release-workflow"
-
-      - name: Run tests
-        run: cargo test --lib --all-features
-
-      - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
-      - name: Check formatting
-        run: cargo fmt --check
-
-      - name: Determine version
-        id: version
+          persist-credentials: false
+      - name: Resolve the release mode
+        id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_SHA: ${{ github.sha }}
+          TAG_INPUT: ${{ inputs.tag }}
+          PUBLISH_INPUT: ${{ inputs.publish }}
         run: |
-          if [ ! -f "VERSION" ]; then
-            echo "Error: VERSION file not found"
-            exit 1
+          set -euo pipefail
+          args=(--repo "$REPO" --event "$EVENT" --event-ref "$EVENT_REF" \
+            --event-sha "$EVENT_SHA" --tag "$TAG_INPUT")
+          if [ "$PUBLISH_INPUT" = "true" ]; then
+            args+=(--publish)
           fi
-          
-          VERSION=$(tr -d '[:space:]' < VERSION)
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Error: VERSION file must contain a valid semantic version (x.y.z)"
-            exit 1
-          fi
-          
-          echo "Found version: $VERSION"
+          facts="$(python3 scripts/release_identity.py resolve "${args[@]}")"
+          printf '%s\n' "$facts"
+          for field in mode release_sha release_tag; do
+            printf '%s=%s\n' "$field" "$(printf '%s' "$facts" | jq -r --arg key "$field" '.[$key]')" \
+              >> "$GITHUB_OUTPUT"
+          done
 
-          # --- Check against latest GitHub Release (not just git tags) ---
-          LATEST_RELEASE_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo "")
-          if [ -n "$LATEST_RELEASE_TAG" ]; then
-            LATEST_RELEASE_VERSION=${LATEST_RELEASE_TAG#v}
-            echo "Latest GitHub Release: $LATEST_RELEASE_TAG (v$LATEST_RELEASE_VERSION)"
-
-            if [ "$VERSION" = "$LATEST_RELEASE_VERSION" ]; then
-              echo "Error: Version $VERSION already has a GitHub Release ($LATEST_RELEASE_TAG)"
-              exit 1
-            fi
-          else
-            echo "No existing GitHub Releases found"
-            LATEST_RELEASE_VERSION="0.0.0"
-          fi
-
-          # --- Also check git tags as fallback ---
-          LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-          LAST_VERSION=${LAST_TAG#v}
-          echo "Last git tag: $LAST_TAG"
-
-          # Use whichever is higher: latest release or latest tag
-          if [ -n "$LATEST_RELEASE_TAG" ]; then
-            if printf '%s\n%s' "$LATEST_RELEASE_VERSION" "$LAST_VERSION" | sort -V -C; then
-              BASE_VERSION="$LAST_VERSION"
-            else
-              BASE_VERSION="$LATEST_RELEASE_VERSION"
-            fi
-          else
-            BASE_VERSION="$LAST_VERSION"
-          fi
-          echo "Base version for comparison: $BASE_VERSION"
-
-          if [ "$VERSION" = "$BASE_VERSION" ]; then
-            echo "Error: Version $VERSION is already released (tag or release exists)"
-            exit 1
-          fi
-          
-          IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "$VERSION"
-          IFS='.' read -r L_MAJOR L_MINOR L_PATCH <<< "$BASE_VERSION"
-
-          VALID=false
-          if [ "$V_MAJOR" -gt "$L_MAJOR" ] && [ "$V_MINOR" -eq 0 ] && [ "$V_PATCH" -eq 0 ]; then
-            VALID=true
-            echo "Valid major increment"
-          elif [ "$V_MAJOR" -eq "$L_MAJOR" ] && [ "$V_MINOR" -gt "$L_MINOR" ] && [ "$V_PATCH" -eq 0 ]; then
-            VALID=true
-            echo "Valid minor increment"
-          elif [ "$V_MAJOR" -eq "$L_MAJOR" ] && [ "$V_MINOR" -eq "$L_MINOR" ] && [ "$V_PATCH" -gt "$L_PATCH" ]; then
-            VALID=true
-            echo "Valid patch increment"
-          fi
-
-          if [ "$VALID" != "true" ]; then
-            echo "Error: Version $VERSION is not a valid increment over $BASE_VERSION"
-            echo "Must be a valid major, minor, or patch increment."
-            exit 1
-          fi
-
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-  build-wasm:
-    name: Build WASM
-    needs: guard-rails
+  preflight:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    needs: resolve
+    timeout-minutes: 45
+    env:
+      RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
+      RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+      MODE: ${{ needs.resolve.outputs.mode }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      # Check out a ref the workflow trigger owns (main for dispatch, the
+      # pushed tag otherwise), never a job output. The next step moves the
+      # worktree to the resolved commit with git, so the payload is unchanged.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          toolchain: stable
-
-      - name: Install wasm-pack
-        run: cargo install wasm-pack --version 0.13.1
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: "release-workflow"
-
-      - name: Build WASM
-        run: wasm-pack build --release --target web --out-dir web/pkg
-
-      - name: Install binaryen
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Move the checkout to the resolved release commit
         run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "FAIL: resolved release commit '$RELEASE_SHA' is not a full SHA" >&2
+            exit 1
+          }
+          git checkout --detach --quiet "$RELEASE_SHA"
+      - name: Assert the checkout is the resolved release commit
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          test -n "$RELEASE_SHA"
+          test "$head" = "$RELEASE_SHA" || {
+            echo "FAIL: checkout is $head, resolved release commit is $RELEASE_SHA" >&2
+            exit 1
+          }
+          echo "payload: $head (mode $MODE, tag ${RELEASE_TAG:-none})"
+      - name: Assert the payload is clean
+        run: |
+          set -euo pipefail
+          dirty="$(git status --porcelain)"
+          test -z "$dirty" || {
+            echo "FAIL: the release payload has uncommitted changes:" >&2
+            printf '%s\n' "$dirty" >&2
+            exit 1
+          }
+      - name: Resolve pinned toolchain
+        id: toolchain
+        run: |
+          channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: Resolve version from VERSION file
+        id: version
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Assert the tag matches the VERSION file
+        if: needs.resolve.outputs.mode != 'dry-run'
+        run: |
+          expected="v${{ steps.version.outputs.version }}"
+          test "$expected" = "${RELEASE_TAG}" || {
+            echo "FAIL: tag ${RELEASE_TAG} does not match VERSION ${expected}" >&2
+            exit 1
+          }
+      - name: Assert version pins agree
+        run: bash scripts/propagate-version.sh --check
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@ba47c86ac325773530516bb756137ac718732518
+        with:
+          tool: cargo-deny,cargo-audit,cargo-nextest,shellcheck
+      - name: Install actionlint
+        run: |
+          version=1.7.7
+          archive="actionlint_${version}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}"
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  $RUNNER_TEMP/$archive" \
+            | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/$archive" \
+            --directory "$RUNNER_TEMP" actionlint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Install Node and pnpm
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 10.34.5
+      - name: Install Python tooling
+        run: |
+          python3 -m pip install --disable-pip-version-check yamllint bandit==1.9.4 PyYAML
+          npm install -g markdownlint-cli2
+      - name: Install wasm-pack and binaryen
+        run: |
+          cargo install wasm-pack --version 0.13.1 --locked
+          cd "$RUNNER_TEMP"
           wget -q https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz
           tar xzf binaryen-version_123-x86_64-linux.tar.gz
-          echo "$(pwd)/binaryen-version_123/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/binaryen-version_123/bin" >> "$GITHUB_PATH"
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          cd web && pnpm install --frozen-lockfile
+      - name: Assert the install steps left the checkout clean
+        run: |
+          set -euo pipefail
+          dirty="$(git status --porcelain)"
+          test -z "$dirty" || {
+            echo "FAIL: the steps above dirtied the checkout; classify these paths as build state in .gitignore:" >&2
+            printf '%s\n' "$dirty" >&2
+            exit 1
+          }
+      - name: Run full verification suite
+        env:
+          CI: "true"
+          DO_HARNESS_REQUIRE_TOOLS: "1"
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --all
+          bash scripts/test-wasm.sh
+          bash scripts/check-loc.sh
+          bash scripts/check-architecture.sh
+          python3 scripts/check-ci.py
+          python3 scripts/test-ci.py
+          python3 scripts/test-sensors.py
+          python3 scripts/test-build.py
+          python3 scripts/check-skills.py
+          python3 scripts/test-skills.py
+          bash scripts/propagate-version.sh --check
+          bash scripts/pr-merge-gate.sh --self-test
+          python3 scripts/wasm-freshness.py --ensure
+          python3 scripts/bandit-check.py
+          python3 scripts/actionlint-check.py
+          bash scripts/check-privacy-secrets.sh
+          cargo audit --file Cargo.lock
+          bash scripts/npm-audit.sh
+          cargo deny --locked check
+          bash scripts/codacy-check.sh
+      - name: Build WASM package
+        run: |
+          pnpm run build:wasm
+      - name: Check WASM size budget
+        run: pnpm run check-size
+      - name: Build web application
+        run: pnpm run build:web
+      - name: Run web lint and typecheck
+        run: |
+          cd web && pnpm run lint
+          cd web && pnpm exec tsc --noEmit
+      - name: Run web unit tests
+        run: cd web && pnpm test
+      - name: Run E2E tests (Chromium)
+        run: |
+          npx playwright install chromium --with-deps
+          env PRODUCTION_E2E=1 pnpm exec playwright test --project=chromium --timeout=120000
 
-      - name: Optimize WASM with wasm-opt
-        run: wasm-opt --enable-simd --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int -Oz -o web/pkg/ascii_canvas_bg.wasm web/pkg/ascii_canvas_bg.wasm
-
-      - name: Upload WASM artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: wasm-pkg
-          path: web/pkg
-          retention-days: 1
-
-  create-release:
-    name: Create Release
-    needs: [guard-rails, build-wasm]
+  build:
+    needs: [resolve, preflight]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # Same shape as preflight: trigger-owned ref first, resolved commit via git.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Move the checkout to the resolved release commit
+        env:
+          RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "FAIL: resolved release commit '$RELEASE_SHA' is not a full SHA" >&2
+            exit 1
+          }
+          git checkout --detach --quiet "$RELEASE_SHA"
+      - name: Assert the checkout is the resolved release commit
+        env:
+          RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          test "$head" = "$RELEASE_SHA" || {
+            echo "FAIL: checkout is $head, resolved release commit is $RELEASE_SHA" >&2
+            exit 1
+          }
+      - name: Resolve pinned toolchain
+        id: toolchain
+        run: |
+          channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: Resolve version from VERSION file
+        id: version
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-pack and binaryen
+        run: |
+          cargo install wasm-pack --version 0.13.1 --locked
+          cd "$RUNNER_TEMP"
+          wget -q https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz
+          tar xzf binaryen-version_123-x86_64-linux.tar.gz
+          echo "$RUNNER_TEMP/binaryen-version_123/bin" >> "$GITHUB_PATH"
+      - name: Build optimized WASM
+        run: |
+          wasm-pack build --release --target web --out-dir web/pkg
+          wasm-opt --enable-simd --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int \
+            -Oz -o web/pkg/ascii_canvas_bg.wasm web/pkg/ascii_canvas_bg.wasm
+      - name: Package the release artifact
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          mkdir -p dist
+          cp web/pkg/ascii_canvas_bg.wasm "dist/ascii-canvas-${version}.wasm"
+          cp web/pkg/ascii_canvas.js "dist/ascii-canvas-${version}.js" 2>/dev/null || true
+          cp web/pkg/ascii_canvas.d.ts "dist/ascii-canvas-${version}.d.ts" 2>/dev/null || true
+          (cd dist && sha256sum ascii-canvas-* > checksums.txt)
+          ls -l dist
+          cat dist/checksums.txt
+      - name: Upload the release artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: wasm-release
+          path: dist/
+          if-no-files-found: error
+
+  attest:
+    needs: [resolve, build]
+    if: needs.resolve.outputs.mode != 'dry-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: wasm-release
+          path: dist
+          merge-multiple: true
+      - name: Attest the artifacts' build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/*.wasm
+            dist/checksums.txt
+
+  tag-candidate:
+    needs: [resolve, preflight, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
-    outputs:
-      version: ${{ needs.guard-rails.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
           fetch-depth: 0
-
-      - name: Configure Git
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Update Changelog
-        id: changelog
+          persist-credentials: false
+      - name: Create the candidate tag
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MODE: ${{ needs.resolve.outputs.mode }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
         run: |
-          VERSION="${{ needs.guard-rails.outputs.version }}"
-          DATE=$(date +'%Y-%m-%d')
-          
-          # Anchor the notes range to the latest GitHub Release tag (R-02).
-          # A release tag can live on a release branch and is therefore not an
-          # ancestor of main, so `git describe` silently falls back to an older
-          # tag and re-lists already-released commits (217 vs 27 here).
-          PREV_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo "")
-          if [ -n "$PREV_TAG" ] && ! git rev-parse --verify "$PREV_TAG^{commit}" >/dev/null 2>&1; then
-            echo "Tag $PREV_TAG not fetched locally; fetching tags"
-            git fetch --tags --force
-          fi
-          if [ -z "$PREV_TAG" ] || ! git rev-parse --verify "$PREV_TAG^{commit}" >/dev/null 2>&1; then
-            echo "Falling back to git describe for the notes range"
-            PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          fi
-          echo "Previous release tag for notes: ${PREV_TAG:-<none>}"
-          
-          if [ -n "$PREV_TAG" ]; then
-            CHANGES=$(git log --pretty=format:"- %s (%h)" "$PREV_TAG..HEAD" 2>/dev/null | grep -v "^$" || true)
-          else
-            CHANGES=$(git log --pretty=format:"- %s (%h)" | grep -v "^$" || true)
-          fi
-          
-          if [ -z "$CHANGES" ]; then
-            CHANGES="- No notable changes"
-          fi
-
-          # Create temporary file for new changelog entry
-          cat > new_changelog_entry.md << EOT
-          ## [$VERSION] - $DATE
-
-          ### Changes
-          $CHANGES
-
-          EOT
-
-          # Prepend to existing CHANGELOG.md
-          if [ -f "CHANGELOG.md" ]; then
-            # We want to insert the new entry right after the first header (# Changelog or similar)
-            # Find the line number of the first ## [ version ] header
-            FIRST_VERSION_LINE=$(grep -n "^## \[" CHANGELOG.md | head -1 | cut -d: -f1 || echo "")
-
-            if [ -n "$FIRST_VERSION_LINE" ]; then
-              head -n $((FIRST_VERSION_LINE-1)) CHANGELOG.md > temp_changelog.md
-              cat new_changelog_entry.md >> temp_changelog.md
-              tail -n +"$FIRST_VERSION_LINE" CHANGELOG.md >> temp_changelog.md
-              mv temp_changelog.md CHANGELOG.md
-            else
-              # No version headers found, just prepend
-              cat new_changelog_entry.md CHANGELOG.md > temp_changelog.md
-              mv temp_changelog.md CHANGELOG.md
-            fi
-          else
-            echo "# Changelog" > CHANGELOG.md
-            echo "" >> CHANGELOG.md
-            cat new_changelog_entry.md >> CHANGELOG.md
-          fi
-
-          # We still need the release_body.md for the GitHub Release
-          cat > release_body.md << EOT
-          ## v$VERSION
-          
-          ### Changes
-          $CHANGES
-          
-          ### Quick Start
-          \`\`\`bash
-          wasm-pack build --release --target web --out-dir web/pkg
-          cd web && npm run start:dev
-          \`\`\`
-          
-          See CHANGELOG.md for full details.
-          EOT
-          
-          # Replace 'npm run start:dev' with 'npm run dev'
-          sed -i 's/start:dev/dev/g' release_body.md
-
-          rm new_changelog_entry.md
-
-      - name: Commit and Push Changes
-        if: needs.guard-rails.outputs.is_dry_run != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION="${{ needs.guard-rails.outputs.version }}"
-          BRANCH_NAME="release/v${VERSION}-changelog"
-          git add CHANGELOG.md VERSION
-          
-          if git diff --cached --quiet; then
-            echo "No changes to commit"
+          set -euo pipefail
+          if [ "$MODE" != 'candidate' ]; then
+            echo "mode is $MODE: a tag is created only for a candidate, so nothing is written here"
             exit 0
           fi
-          
-          # Delete remote branch if it exists (from a previous failed run)
-          git push origin --delete "$BRANCH_NAME" 2>/dev/null || true
-          
-          git commit -m "chore(release): update changelog and VERSION to $VERSION"
-          git checkout -b "$BRANCH_NAME"
-          git push origin "$BRANCH_NAME"
-          
-          echo "Branch $BRANCH_NAME pushed with changelog commit"
+          if ! refusal="$(python3 scripts/release_identity.py require-main --repo "$REPO" --sha "$RELEASE_SHA" 2>&1)"; then
+            printf '%s\n' "$refusal" >&2
+            case "$refusal" in
+              *"no longer current"*)
+                echo "::warning title=Superseded candidate::main moved past ${RELEASE_SHA} during this build; the newer commit dispatched its own candidate, so this run needs no action - do not re-run it and do not re-point the tag" ;;
+            esac
+            exit 1
+          fi
+          printf '%s\n' "$refusal"
+          response="$(gh api --method POST "repos/${REPO}/git/refs" \
+            -f "ref=refs/tags/${RELEASE_TAG}" -f "sha=${RELEASE_SHA}")"
+          printf '%s\n' "$response"
+          created="$(printf '%s' "$response" | jq -r '.object.sha // ""')"
+          created_type="$(printf '%s' "$response" | jq -r '.object.type // ""')"
+          test "$created" = "$RELEASE_SHA" || {
+            echo "FAIL: the tag was created at '$created', not $RELEASE_SHA" >&2
+            exit 1
+          }
+          test "$created_type" = "commit" || {
+            echo "FAIL: the created ref is a $created_type, not a commit" >&2
+            exit 1
+          }
+          echo "tagged ${RELEASE_TAG} at ${RELEASE_SHA}"
 
-      - name: Create Release
-        if: needs.guard-rails.outputs.is_dry_run != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION="${{ needs.guard-rails.outputs.version }}"
-          TAG_NAME="v$VERSION"
-          BRANCH_NAME="release/v${VERSION}-changelog"
-          
-          # Create release targeting the release branch (not main)
-          # The branch has the changelog commit
-          gh release create "$TAG_NAME" \
-            --title "$TAG_NAME" \
-            --notes-file release_body.md \
-            --target "$BRANCH_NAME"
-  publish-wasm:
-    name: Publish WASM
-    needs: [guard-rails, create-release]
+  tag-ready:
+    needs: [resolve, preflight, build, tag-candidate]
+    if: >-
+      always() &&
+      needs.resolve.outputs.mode != 'dry-run' &&
+      needs.preflight.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.tag-candidate.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prove the tag points at the release commit
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          rows="$(git ls-remote origin "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}")"
+          peeled="$(printf '%s\n' "$rows" | awk '/\^\{\}$/ {print $1}' | head -n 1)"
+          if [ -z "$peeled" ]; then
+            peeled="$(printf '%s\n' "$rows" | awk '{print $1}' | head -n 1)"
+          fi
+          test "$peeled" = "$RELEASE_SHA" || {
+            echo "FAIL: tag ${RELEASE_TAG} peels to '${peeled}', not ${RELEASE_SHA}" >&2
+            exit 1
+          }
+          echo "publication prerequisite satisfied: ${RELEASE_TAG} -> ${RELEASE_SHA}"
+
+  release:
+    needs: [resolve, preflight, build, attest, tag-ready]
+    if: needs.tag-ready.result == 'success' && needs.attest.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
-    if: needs.guard-rails.outputs.is_dry_run != 'true'
-    env:
-      GH_TOKEN: ${{ github.token }}
+      pull-requests: read
     steps:
-      # The optimized build comes from the build-wasm job. Attach it to the
-      # release so consumers get the binary instead of only a 1-day workflow
-      # artifact (R-04). --clobber keeps a re-run idempotent, so a failed
-      # upload can be retried without recreating the release.
-      - name: Download WASM artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: wasm-pkg
-          path: web/pkg
-
-      - name: Attach optimized WASM
+          ref: ${{ needs.resolve.outputs.release_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          path: control-plane
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: wasm-release
+          path: dist
+          merge-multiple: true
+      - name: Self-check artifacts against the generated checksums
         run: |
-          VERSION="${{ needs.create-release.outputs.version }}"
-          # Rename before upload: gh's `file#label` syntax only sets a display
-          # label, so the download filename would stay ascii_canvas_bg.wasm.
-          # Copying gives a versioned asset name that --clobber can replace.
-          cp web/pkg/ascii_canvas_bg.wasm "web/pkg/ascii-canvas-$VERSION.wasm"
-          gh release upload "v$VERSION" "web/pkg/ascii-canvas-$VERSION.wasm" \
-            --clobber \
-            --repo "${{ github.repository }}"
-
-      - name: Summary
+          set -euo pipefail
+          cd dist
+          sha256sum --check checksums.txt
+      - name: Compose release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
         run: |
-          VERSION="${{ needs.create-release.outputs.version }}"
-          echo "Release v$VERSION created successfully!"
-          echo "Tag v$VERSION pushed by gh release create."
-          echo "Asset attached: ascii-canvas-$VERSION.wasm"
+          set -euo pipefail
+          previous="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
+          api=(--method POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes"
+            -f "tag_name=${RELEASE_TAG}"
+            -f "configuration_file_path=.github/release.yml")
+          if [ -n "$previous" ]; then
+            api+=(-f "previous_tag_name=$previous")
+          fi
+          gh api "${api[@]}" --jq .body > generated-notes.md
+          notes=control-plane/scripts/release-notes.sh
+          matrix=control-plane/scripts/release-impact-matrix.sh
+          payload="$(pwd)"
+          if [ -f scripts/release-impact-matrix.sh ]; then
+            range="$RELEASE_TAG"
+            if [ -n "$previous" ]; then range="$previous..$RELEASE_TAG"; fi
+            prs="$(git log --first-parent --format=%s "$range" |
+              sed -nE 's/.* \(#([0-9]+)\)$/\1/p' | sort -u)"
+            : > consumer-actions.txt
+            while read -r pr; do
+              [ -n "$pr" ] || continue
+              gh pr view "$pr" --json body --jq '.body // ""' >> consumer-actions.txt
+              printf '\n' >> consumer-actions.txt
+            done <<< "$prs"
+            bash "$matrix" matrix "$RELEASE_TAG" --root "$payload" \
+              --previous "$previous" --actions consumer-actions.txt --out impact-matrix.md
+            bash "$notes" compose "$RELEASE_TAG" generated-notes.md release-notes.md \
+              "" impact-matrix.md --root "$payload"
+          else
+            bash "$notes" compose "$RELEASE_TAG" generated-notes.md release-notes.md \
+              --root "$payload"
+          fi
+          bash "$notes" check "${RELEASE_TAG}" release-notes.md
+          echo "composed release notes ($(wc -l < release-notes.md) lines)"
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          state="$(python3 control-plane/scripts/release_identity.py existing-release \
+            --repo "$REPO" --tag "$RELEASE_TAG")"
+          case "$state" in
+            reusable)
+              echo "release ${RELEASE_TAG} already carries exactly these immutable assets; not uploading again"
+              ;;
+            absent)
+              gh release create "${RELEASE_TAG}" \
+                --verify-tag \
+                --title "ascii-canvas ${RELEASE_TAG}" \
+                --notes-file release-notes.md \
+                dist/ascii-canvas-* dist/checksums.txt
+              echo "created release ${RELEASE_TAG}"
+              ;;
+            *)
+              echo "FAIL: unexpected release state '$state'" >&2
+              exit 1
+              ;;
+          esac
 
-  dry-run:
-    name: Dry Run
-    needs: guard-rails
+  verify-published:
+    needs: [resolve, release]
+    if: needs.release.result == 'success'
     runs-on: ubuntu-latest
-    permissions: {}
-    if: needs.guard-rails.outputs.is_dry_run == 'true'
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: read
     steps:
-      - name: Summary
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.resolve.outputs.release_sha }}
+          persist-credentials: false
+      - name: Verify the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.release_tag }}
         run: |
-          echo "## Dry Run Summary"
-          echo "Version: ${{ needs.guard-rails.outputs.version }}"
-          echo ""
-          echo "All guard-rails passed! Ready for release."
+          set -euo pipefail
+          version="${TAG#v}"
+          work="$(mktemp -d)"
+          facts="$work/facts.env"
+          : >"$facts"
+          {
+            if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+              echo "release=present"
+            else
+              echo "release=missing"
+            fi
+            gh release download "$TAG" --dir "$work/assets" || true
+            archive="$work/assets/ascii-canvas-${version}.wasm"
+            if [ -f "$archive" ]; then
+              echo "asset=present"
+              (cd "$work/assets" && sha256sum --check checksums.txt) && \
+                echo "checksums=ok" || echo "checksums=missing"
+              if gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                echo "attestation=ok"
+              else
+                echo "attestation=missing"
+              fi
+            else
+              echo "asset=missing"
+              echo "checksums=missing"
+              echo "attestation=missing"
+            fi
+            if gh release verify "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "immutable=ok"
+            else
+              echo "immutable=missing"
+            fi
+          } >> "$facts"
+          cat "$facts"
+          # Fail when any fact is missing.
+          for fact in release asset checksums attestation immutable; do
+            grep -q "^${fact}=\(present\|ok\)$" "$facts" || {
+              echo "FAIL: published release verification: $fact is not proved" >&2
+              exit 1
+            }
+          done
+          echo "published release verified: $TAG"
+
+  release-complete:
+    needs: [resolve, preflight, build, attest, tag-ready, release, verify-published]
+    if: always() && needs.tag-ready.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      statuses: write
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          persist-credentials: false
+      - name: Require every channel to be proved
+        env:
+          ATTEST: ${{ needs.attest.result }}
+          RELEASE: ${{ needs.release.result }}
+          VERIFY_PUBLISHED: ${{ needs.verify-published.result }}
+        run: |
+          set -euo pipefail
+          require_success() {
+            [ "$2" = "success" ] || {
+              echo "FAIL: $1 is $2, not success" >&2
+              exit 1
+            }
+          }
+          require_success "attest" "$ATTEST"
+          require_success "release" "$RELEASE"
+          require_success "verify-published" "$VERIFY_PUBLISHED"
+          echo "every channel is proved"
+      - name: Post the completion receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/${REPO}/statuses/${RELEASE_SHA}" \
+            -f state=success \
+            -f "context=release/verified/${RELEASE_TAG}" \
+            -f "target_url=${RUN_URL}" \
+            -f "description=consumer-verified ${RELEASE_TAG}" >/dev/null
+          echo "receipt posted: release/verified/${RELEASE_TAG} on ${RELEASE_SHA}"
+          python3 scripts/release_identity.py receipt --repo "$REPO" --tag "$RELEASE_TAG"
+
+  report-failure:
+    needs: [resolve, preflight, build, attest, tag-candidate, tag-ready, release, verify-published, release-complete]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          persist-credentials: false
+      - name: File or update the release-failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+          WORKFLOW: ${{ github.workflow }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref_name }}
+          RELEASE_MODE: ${{ needs.resolve.outputs.mode }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_failure_report.py collect

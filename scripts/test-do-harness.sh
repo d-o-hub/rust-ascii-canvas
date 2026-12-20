@@ -64,6 +64,7 @@ set -e
 [[ "$status" -ne 0 ]] || fail "missing signal set passed"
 contains "$output" "signal-set mismatch"
 
+# shellcheck disable=SC2016 # $VERSION is a literal string in the installer, not expanded here
 grep -Fq 'do-harness/v$VERSION/scripts/install.sh' "$ROOT/scripts/install-do-harness.sh" || \
   fail "installer is not pinned to the release tag"
 if grep -Fq 'do-harness/main/scripts/install.sh' "$ROOT/scripts/install-do-harness.sh"; then
