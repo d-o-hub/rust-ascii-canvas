@@ -66,8 +66,8 @@ REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)" || {
 RULESET_ID=""
 for id in $(gh api "repos/$REPO/rulesets" --jq \
     '.[] | select(.target=="branch" and .enforcement=="active") | .id' 2>/dev/null); do
-  if gh api "repos/$REPO/rulesets/$id" --jq \
-      'any(.conditions.ref_name.include[]?; .=="~DEFAULT_BRANCH")' 2>/dev/null | grep -q true; then
+  if grep -q true < <(gh api "repos/$REPO/rulesets/$id" --jq \
+      'any(.conditions.ref_name.include[]?; .=="~DEFAULT_BRANCH")' 2>/dev/null); then
     RULESET_ID="$id"
     break
   fi

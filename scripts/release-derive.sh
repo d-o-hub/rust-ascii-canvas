@@ -65,13 +65,13 @@ class_of_subject() {
     local subject="$1" lowered
     lowered="$(printf '%s' "$subject" | tr '[:upper:]' '[:lower:]')"
     # Use grep -E for reliable regex matching (bash =~ has quoting issues with parens).
-    if printf '%s' "$lowered" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then
+    if grep -qE '^[a-z]+(\([^)]*\))?!:' <<<"$lowered"; then
         printf 'breaking'
-    elif printf '%s' "$lowered" | grep -qE '^feat(\([^)]*\))?:'; then
+    elif grep -qE '^feat(\([^)]*\))?:' <<<"$lowered"; then
         printf 'feature'
-    elif printf '%s' "$lowered" | grep -qE '^(fix|perf)(\([^)]*\))?:'; then
+    elif grep -qE '^(fix|perf)(\([^)]*\))?:' <<<"$lowered"; then
         printf 'fix'
-    elif printf '%s' "$lowered" | grep -qE '^(docs|chore|test|refactor|ci|build|style|revert)(\([^)]*\))?:'; then
+    elif grep -qE '^(docs|chore|test|refactor|ci|build|style|revert)(\([^)]*\))?:' <<<"$lowered"; then
         printf 'none'
     else
         # A non-conventional subject is treated as a patch.
