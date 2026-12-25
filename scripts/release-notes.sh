@@ -191,7 +191,7 @@ check() {
         echo "FAIL: unsubstituted placeholder remains in the release notes"
         problems=$((problems + 1))
     fi
-    if ! awk '/^## Changes$/ { exit } { print }' "$file" | grep -qF "$version"; then
+    if ! grep -qF "$version" < <(awk '/^## Changes$/ { exit } { print }' "$file"); then
         echo "FAIL: the curated header does not name the released version ($version)"
         problems=$((problems + 1))
     fi
@@ -212,7 +212,7 @@ check() {
             problems=$((problems + 1))
         fi
         if [[ "$section" == "Consumer Impact" ]]; then
-            if ! printf '%s\n' "$body" | grep -q '^| Consumer group | Impact | Action required |$'; then
+            if ! grep -q '^| Consumer group | Impact | Action required |$' <<<"$body"; then
                 echo "FAIL: '## Consumer Impact' lacks the '| Consumer group | Impact | Action required |' header"
                 problems=$((problems + 1))
             fi

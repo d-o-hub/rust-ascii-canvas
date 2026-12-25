@@ -42,7 +42,7 @@ if [[ ! -f VERSION ]]; then
   exit 1
 fi
 VERSION_VALUE="$(tr -d '[:space:]' < VERSION)"
-if ! printf '%s' "$VERSION_VALUE" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+if ! grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$VERSION_VALUE"; then
   fail "VERSION is not valid semver (x.y.z): '${VERSION_VALUE:-<empty>}'"
   exit 1
 fi

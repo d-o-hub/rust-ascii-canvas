@@ -43,7 +43,7 @@ CARGO_VERSION=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -1)
 ROOT_PKG_VERSION=$(sed -nE 's/^[[:space:]]*"version": "([^"]+)".*/\1/p' package.json | head -1)
 WEB_PKG_VERSION=$(sed -nE 's/^[[:space:]]*"version": "([^"]+)".*/\1/p' web/package.json | head -1)
 
-if ! printf '%s' "$VERSION_FILE" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+if ! grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$VERSION_FILE"; then
   fail "VERSION file is missing or not valid semver (x.y.z): '${VERSION_FILE:-<empty>}'"
 fi
 
@@ -70,7 +70,7 @@ else
   else
     LATEST_VERSION="${LATEST_TAG#v}"
     echo "Latest GitHub Release: $LATEST_TAG"
-    if ! printf '%s' "$LATEST_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    if ! grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$LATEST_VERSION"; then
       warn "Latest release tag '$LATEST_TAG' is not semver — skipping version comparison"
     elif [ "$VERSION_FILE" = "$LATEST_VERSION" ]; then
       fail "Version $VERSION_FILE already has a GitHub Release ($LATEST_TAG) — dispatching Release would fail Guard Rails (L-007)"
