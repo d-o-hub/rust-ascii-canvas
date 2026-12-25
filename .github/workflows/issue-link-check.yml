@@ -67,11 +67,9 @@ jobs:
           # Issue reference. Accept the standard GitHub closing keywords plus
           # `Refs` (used for partial implementation).
           issue_ref_found=0
-          if printf '%s' "$body" \
-              | grep -Eiq '(closes|fixes|resolves|refs)[[:space:]]+#[0-9]+'; then
+          if grep -Eiq '(closes|fixes|resolves|refs)[[:space:]]+#[0-9]+' <<<"$body"; then
             issue_ref_found=1
-          elif printf '%s' "$body" \
-              | grep -Eiq '(closes|fixes|resolves|refs)[[:space:]]+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+'; then
+          elif grep -Eiq '(closes|fixes|resolves|refs)[[:space:]]+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' <<<"$body"; then
             issue_ref_found=1
           fi
 

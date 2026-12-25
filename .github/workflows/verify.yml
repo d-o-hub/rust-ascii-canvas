@@ -112,8 +112,7 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ] \
             && files="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")" \
             && [ -n "$files" ]; then
-            if ! printf '%s\n' "$files" \
-              | grep -Evq '^((docs|plans|agents-docs)/.*\.md|[A-Za-z0-9_.-]+\.md|LICENSE)$'; then
+            if ! grep -Evq '^((docs|plans|agents-docs)/.*\.md|[A-Za-z0-9_.-]+\.md|LICENSE)$' <<<"$files"; then
               heavy=false
             fi
           fi
