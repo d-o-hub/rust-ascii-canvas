@@ -31,13 +31,16 @@ async function newDraft(page: Page, name: string): Promise<void> {
 
 async function failWrites(page: Page): Promise<void> {
     await page.evaluate(() => {
-        const original = Storage.prototype.setItem;
-        window.addEventListener('restore-storage', () => { Storage.prototype.setItem = original; }, { once: true });
+        const original = Object.getOwnPropertyDescriptor(Storage.prototype, 'setItem');
+        if (!original) throw new Error('Storage.setItem is unavailable');
+        window.addEventListener('restore-storage', () => {
+            Object.defineProperty(Storage.prototype, 'setItem', original);
+        }, { once: true });
         Storage.prototype.setItem = function (key, value) {
             if (key === 'ascii-canvas-drafts-v1') {
                 throw new DOMException('Storage full', 'QuotaExceededError');
             }
-            original.call(this, key, value);
+            Reflect.apply(original.value, this, [key, value]);
         };
     });
 }
