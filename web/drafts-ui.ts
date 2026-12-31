@@ -141,9 +141,11 @@ export function initializeDrafts(): void {
         refresh();
     });
     document.getElementById('draft-select')?.addEventListener('change', event => {
-        if (event.target instanceof HTMLSelectElement) session?.switchTo(event.target.value);
-        syncTimeline(false);
-        updateUI();
+        if (!(event.target instanceof HTMLSelectElement)) return;
+        if (session?.switchTo(event.target.value)) {
+            syncTimeline(false);
+            updateUI();
+        }
         refresh(); // restore selection after a failed switch
     });
     const draftNameInput = document.querySelector<HTMLInputElement>('#draft-name');
@@ -177,20 +179,26 @@ export function initializeDrafts(): void {
         if (name === null) return;
         const blank = new AsciiEditor(state.editor.width, state.editor.height);
         try {
-            session?.create(name, blank.serializeDocument());
-            syncTimeline(false);
-            updateUI();
-            showToast('Created new draft');
+            if (session?.create(name, blank.serializeDocument())) {
+                syncTimeline(false);
+                updateUI();
+                showToast('Created new draft');
+            } else {
+                refresh();
+            }
         } finally {
             blank.free();
         }
     });
     document.getElementById('draft-delete')?.addEventListener('click', () => {
         if (confirm('Delete this local draft? Download a backup first. This cannot be undone.')) {
-            session?.deleteSelected();
-            syncTimeline(false);
-            updateUI();
-            showToast('Draft deleted');
+            if (session?.deleteSelected()) {
+                syncTimeline(false);
+                updateUI();
+                showToast('Draft deleted');
+            } else {
+                refresh();
+            }
         }
     });
     document.getElementById('draft-save')?.addEventListener('click', () => {

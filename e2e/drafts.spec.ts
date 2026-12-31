@@ -31,13 +31,26 @@ async function newDraft(page: Page, name: string): Promise<void> {
 
 async function failWrites(page: Page): Promise<void> {
     await page.evaluate(() => {
-        const original = Storage.prototype.setItem.bind(Storage.prototype);
-        Storage.prototype.setItem = function (key, value) {
+        const proto = Storage.prototype as Storage & {
+            __asciiDraftsSetItem?: typeof Storage.prototype.setItem;
+        };
+        if (!proto.__asciiDraftsSetItem) proto.__asciiDraftsSetItem = proto.setItem;
+        const original = proto.__asciiDraftsSetItem;
+        proto.setItem = function (key, value) {
             if (key === 'ascii-canvas-drafts-v1') {
                 throw new DOMException('Storage full', 'QuotaExceededError');
             }
-            original(key, value);
+            original.call(this, key, value);
         };
+    });
+}
+
+async function restoreWrites(page: Page): Promise<void> {
+    await page.evaluate(() => {
+        const proto = Storage.prototype as Storage & {
+            __asciiDraftsSetItem?: typeof Storage.prototype.setItem;
+        };
+        if (proto.__asciiDraftsSetItem) proto.setItem = proto.__asciiDraftsSetItem;
     });
 }
 
@@ -130,6 +143,84 @@ test.describe('Named local drafts', () => {
         await page.locator('#draft-download').click();
         expect((await download).suggestedFilename()).toMatch(/\.asc$/);
         expect(await requireAsciiContent(page)).toBe('UNSAVED');
+    });
+
+    test('failed create, switch, and delete keep selection, bytes, and undo history', async ({ page }) => {
+        await ready(page);
+        await newDraft(page, 'Other');
+        await text(page, 'KEEPME');
+        await expect(page.locator('#undo-btn')).toBeEnabled();
+        await page.locator('#draft-save').click();
+        await expect(page.locator('#save-status')).toHaveText('Saved locally');
+        await expect(page.locator('#draft-select option')).toHaveCount(2);
+
+        await page.reload();
+        await ready(page);
+        await expect(page.locator('#draft-name')).toHaveValue('Other');
+        await expect(page.locator('#undo-btn')).toBeEnabled();
+        expect(await requireAsciiContent(page)).toBe('KEEPME');
+
+        const selected = await page.locator('#draft-select').inputValue();
+        const serialized = await page.evaluate(() => window.editor?.serializeDocument());
+        const stored = await page.evaluate(key => localStorage.getItem(key), DRAFTS_KEY);
+        const other = await page.locator('#draft-select option').evaluateAll((options, current) => {
+            const alternate = options
+                .map(option => (option as HTMLOptionElement).value)
+                .find(value => value !== current);
+            if (!alternate) throw new Error('missing alternate draft');
+            return alternate;
+        }, selected);
+
+        await failWrites(page);
+
+        const expectHeld = async (): Promise<void> => {
+            await expect(page.locator('#draft-select')).toHaveValue(selected);
+            await expect(page.locator('#draft-select option')).toHaveCount(2);
+            await expect(page.locator('#save-status')).toContainText('Save failed');
+            await expect(page.locator('#status-toast')).toHaveClass(/\bhidden\b/);
+            await expect(page.locator('#status-toast')).not.toContainText(/Created new draft|Draft deleted/);
+            await expect(page.locator('#undo-btn')).toBeEnabled();
+            await expect(page.locator('#redo-btn')).toBeDisabled();
+            await expect(page.locator('#draft-download')).toBeEnabled();
+            expect(await page.evaluate(() => window.editor?.serializeDocument())).toBe(serialized);
+            expect(await page.evaluate(key => localStorage.getItem(key), DRAFTS_KEY)).toBe(stored);
+            expect(await requireAsciiContent(page)).toBe('KEEPME');
+        };
+
+        await test.step('create', async () => {
+            page.once('dialog', dialog => { void dialog.accept('Nope'); });
+            await page.locator('#draft-new').click();
+            await expectHeld();
+        });
+
+        await test.step('switch', async () => {
+            await page.locator('#draft-select').selectOption(other);
+            await expectHeld();
+        });
+
+        await test.step('delete', async () => {
+            page.once('dialog', dialog => { void dialog.accept(); });
+            await page.locator('#draft-delete').click();
+            await expectHeld();
+        });
+
+        await page.locator('#undo-btn').click();
+        await expect.poll(() => requireAsciiContent(page)).toBe('KEEPM');
+        await expect(page.locator('#redo-btn')).toBeEnabled();
+        expect(await page.evaluate(key => localStorage.getItem(key), DRAFTS_KEY)).toBe(stored);
+        await page.locator('#redo-btn').click();
+        await expect.poll(() => requireAsciiContent(page)).toBe('KEEPME');
+        await expect(page.locator('#draft-select')).toHaveValue(selected);
+        expect(await page.evaluate(() => window.editor?.serializeDocument())).toBe(serialized);
+
+        await restoreWrites(page);
+        page.once('dialog', dialog => { void dialog.accept('Retried'); });
+        await page.locator('#draft-new').click();
+        await expect(page.locator('#draft-name')).toHaveValue('Retried');
+        await expect(page.locator('#draft-select option')).toHaveCount(3);
+        await expect(page.locator('#status-toast')).toContainText('Created new draft');
+        await expect(page.locator('#save-status')).toHaveText('Saved locally');
+        expect(await requireAsciiContent(page)).toBe('');
     });
 
     test('import is a new draft, saves the current draft first, and starts with fresh history', async ({ page }) => {
