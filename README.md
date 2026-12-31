@@ -93,6 +93,12 @@ ascii-canvas/
 └── mise.toml               # Development toolchain configuration
 ```
 
+## Export a selection as SVG
+
+Use Select to drag a rectangle, then choose **Selection SVG**. The download
+includes visible layers and blank cells inside the rectangle. The original
+**SVG** action still exports the whole grid.
+
 ## Local Drafts and Recovery
 
 The **Local drafts** panel keeps up to 20 named diagrams in this browser, with
@@ -100,6 +106,19 @@ an overall shelf limit of 4 million serialized characters (browser quota may be
 smaller). New, rename, switch, delete and **Save locally** operate on the shelf;
 **Download backup** saves a portable `.asc` file. Importing a file creates a new
 draft instead of replacing an existing one.
+
+Use **Back up all** to save the current edit and download a local JSON file
+containing every draft name and document snapshot. Undo history and browser
+IDs stay local. If saving fails, the download stops to avoid a stale backup.
+Use **Download .asc backup** to rescue the open diagram.
+
+To verify a copy, open **Restore backup** in a separate browser profile and
+choose the downloaded JSON. Check the names, proposed suffixes and slot count,
+then confirm and open each restored diagram. Restore adds new drafts in one
+write and keeps the selected draft open. Files must be at most 16 MB and fit
+the remaining slots and storage budget. A fresh profile already has one
+draft, so a full 20-draft bundle needs to be split into smaller bundles
+before restore. Keep the original file until you verify the copies.
 
 - Switching persists the current document before replacing it. A storage error
   leaves it open and displays **Save failed**; download a backup before reloading.
@@ -303,7 +322,7 @@ ASCII Canvas features a highly polished, fully optimized, responsive mobile UX w
 
 - **Adaptive Toolbar & Layout**: On mobile screens (≤ 768px), the main toolbar moves to the bottom for comfortable thumb reach.
 - **Slide-Out Panels Drawer**: Triggered by the bottom **Menu (☰)** button, a side drawer slides in gracefully from the right. It provides full access to:
-  - **Mobile Actions Grid**: 10 essential actions (Undo, Redo, Copy ASCII, Save Diagram, Load Diagram, Export PNG/SVG, Theme toggle, Help modal) arranged in a spacious 2-column grid.
+  - **Mobile Actions Grid**: Essential actions (Undo, Redo, Copy ASCII, Save Diagram, Load Diagram, Export PNG/SVG, Theme toggle, Help modal) arranged in a spacious 2-column grid.
   - **View & Zoom Controls**: Responsive buttons for Reset (1:1), Fit to View, Zoom In, and Zoom Out.
   - **Grid Size Inputs**: Adjust Cols and Rows with touch-friendly dimensions.
   - **Layers Panel**: Create, rename, hide, lock, reorder, merge, or delete layers directly.

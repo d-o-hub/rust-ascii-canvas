@@ -26,6 +26,7 @@ declare global {
              * `serializeDocument()`, which stores explicit per-cell coordinates.
              */
             exportAscii(): string;
+            exportSvg(): string;
             exportForCopy?: () => string;
             exportForCopyWithOptions?: (
                 trimTrailingWhitespace: boolean,

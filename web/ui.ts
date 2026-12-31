@@ -237,6 +237,10 @@ export function refreshLayerList(): void {
 export function updateUI(): void {
     if (!state.editor) return;
     try {
+        for (const id of ['selection-svg-btn', 'mobile-selection-svg-btn']) {
+            const button = document.getElementById(id);
+            if (button instanceof HTMLButtonElement) button.disabled = !state.editor.hasSvgSelection;
+        }
         const canUndo = state.editor.can_undo || state.persistedCanUndo;
         const canRedo = state.editor.can_redo || state.persistedCanRedo;
         // Name the step being undone, so a layer change reads as "Undo Hide

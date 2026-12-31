@@ -268,6 +268,14 @@ export function wireMobileEvents(): void {
         closeDrawer();
     });
 
+    wireOptionalButton('mobile-selection-svg-btn', () => {
+        if (state.editor) {
+            exportSvg(state.editor, showToast, 'ascii-selection.svg', true);
+        }
+        closeDrawer();
+        if (state.canvas) state.canvas.focus();
+    });
+
     wireOptionalButton('mobile-svg-btn', () => {
         if (state.editor) {
             exportSvg(state.editor, showToast);

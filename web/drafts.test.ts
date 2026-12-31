@@ -205,3 +205,80 @@ describe('local drafts: atomic replacement and fault recovery', () => {
         expect(f.session.deleteSelected()).toBe(false);
     });
 });
+
+describe('portable draft backups', () => {
+    function bundle(...documents: string[]): string {
+        return JSON.stringify({ format: 'ascii-canvas-drafts', version: 1,
+            drafts: documents.map(document => ({ name: 'Untitled', document })) });
+    }
+
+    it('previews duplicate names and commits only once without replacing the editor', () => {
+        const f = fixture();
+        f.session.initialize();
+        const id = f.session.selectedId;
+        const approve = vi.fn(() => true);
+        f.io.setItem.mockClear();
+        expect(f.session.restore(bundle('one', 'two'), approve)).toBe(true);
+        expect(approve).toHaveBeenCalledWith(expect.stringContaining('3/20'));
+        expect(approve).toHaveBeenCalledWith(expect.stringContaining('Untitled → Untitled (3)'));
+        expect(f.session.list().map(d => d.name)).toEqual(['Untitled', 'Untitled (2)', 'Untitled (3)']);
+        expect(new Set(f.session.list().map(d => d.id)).size).toBe(3);
+        expect(f.io.setItem).toHaveBeenCalledTimes(1);
+        expect(f.session.selectedId).toBe(id);
+        expect(f.content()).toBe('blank');
+        expect(JSON.parse(f.session.backup() ?? '')).toEqual({
+            format: 'ascii-canvas-drafts', version: 1, drafts: [
+                { name: 'Untitled', document: 'blank' },
+                { name: 'Untitled (2)', document: 'one' },
+                { name: 'Untitled (3)', document: 'two' },
+            ],
+        });
+    });
+
+    it('cancels the download when the active edit cannot be saved', () => {
+        const f = fixture();
+        f.session.initialize();
+        const before = f.storage.get(DRAFTS_KEY);
+        f.edit('unsaved');
+        f.io.setItem.mockImplementation(() => { throw new Error('quota'); });
+        expect(f.session.backup()).toBeNull();
+        expect(f.content()).toBe('unsaved');
+        expect(f.storage.get(DRAFTS_KEY)).toBe(before);
+    });
+
+    it('rejects invalid files and cancellation without changing either shelf', () => {
+        const f = fixture();
+        f.session.initialize();
+        const before = f.storage.get(DRAFTS_KEY);
+        const approve = vi.fn(() => true);
+        for (const raw of [bundle('ok', 'invalid'), bundle('ok').replace('"version":1', '"version":2'),
+            bundle(), bundle(...Array<string>(21).fill('ok')), ' '.repeat(16_000_001)]) {
+            expect(() => f.session.restore(raw, approve)).toThrow();
+        }
+        expect(approve).not.toHaveBeenCalled();
+        expect(f.session.restore(bundle('ok'), () => false)).toBe(false);
+        expect(f.session.list()).toHaveLength(1);
+        expect(f.storage.get(DRAFTS_KEY)).toBe(before);
+    });
+
+    it.each(['quota', 'stale', 'capacity', 'size'])('keeps shelf intact on %s failure', reason => {
+        const f = fixture();
+        f.session.initialize();
+        if (reason === 'capacity') {
+            expect(f.session.restore(bundle(...Array<string>(19).fill('ok')), () => true)).toBe(true);
+        }
+        if (reason === 'quota') f.io.setItem.mockImplementation(() => { throw new Error('quota'); });
+        if (reason === 'stale') {
+            const other = fixture(f.storage);
+            other.session.initialize();
+            other.session.rename('Remote');
+        }
+        const before = f.storage.get(DRAFTS_KEY);
+        const list = f.session.list();
+        const restore = () => f.session.restore(bundle(reason === 'size' ? 'a'.repeat(2_000_001) : 'ok'), () => true);
+        if (reason === 'capacity') expect(restore).toThrow('20');
+        else expect(restore()).toBe(false);
+        expect(f.storage.get(DRAFTS_KEY)).toBe(before);
+        expect(f.session.list()).toEqual(list);
+    });
+});

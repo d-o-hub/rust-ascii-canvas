@@ -13,9 +13,11 @@ export function exportSvg(
     editor: AsciiEditor,
     showToast: ToastFn,
     filename = 'ascii-canvas.svg',
+    selection = false,
 ): void {
     try {
-        const svgContent = editor.exportSvg();
+        const svgContent = selection ? editor.exportSelectionSvg() : editor.exportSvg();
+        if (!svgContent) { showToast('Select cells first', true); return; }
         const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');

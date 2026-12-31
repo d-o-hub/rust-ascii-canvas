@@ -127,6 +127,10 @@
                     <span class="action-icon">🖼</span>
                     <span class="action-label">PNG</span>
                 </button>
+                <button id="selection-svg-btn" class="action-btn" title="Export selection as SVG" aria-label="Export selection as SVG" disabled>
+                    <span class="action-icon">✂</span>
+                    <span class="action-label">Selection SVG</span>
+                </button>
                 <button id="svg-btn" class="action-btn" title="Export SVG" aria-label="Export as SVG">
                     <span class="action-icon">📐</span>
                     <span class="action-label">SVG</span>
@@ -197,6 +201,10 @@
                             <span class="action-icon">🖼</span>
                             <span class="action-label">PNG</span>
                         </button>
+                        <button id="mobile-selection-svg-btn" class="action-btn" title="Export selection as SVG" aria-label="Export selection as SVG" disabled>
+                            <span class="action-icon">✂</span>
+                            <span class="action-label">Selection SVG</span>
+                        </button>
                         <button id="mobile-svg-btn" class="action-btn" title="Export SVG" aria-label="Export as SVG">
                             <span class="action-icon">📐</span>
                             <span class="action-label">SVG</span>
@@ -222,7 +230,11 @@
                         <button id="draft-new" class="zoom-btn" type="button" title="Create new draft" aria-label="Create new draft">New draft</button>
                         <button id="draft-save" class="zoom-btn" type="button" title="Save draft locally" aria-label="Save draft locally">Save locally</button>
                         <button id="draft-delete" class="zoom-btn" type="button" title="Delete current draft" aria-label="Delete draft">Delete draft</button>
+                        <button id="draft-backup" class="zoom-btn" type="button">Back up all</button>
+                        <button id="draft-restore" class="zoom-btn" type="button">Restore backup</button>
+                        <input id="draft-bundle" type="file" accept=".json,application/json" hidden>
                     </div>
+                    <small>Backups include names and diagrams only. Undo history stays in this browser.</small>
                     <p>Only in this browser, up to 20 drafts. Not a backup. Import opens a new draft.</p>
                 </section>
 

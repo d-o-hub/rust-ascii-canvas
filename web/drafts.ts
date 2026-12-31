@@ -2,11 +2,12 @@
  * One atomic storage write commits document + selection together. Replacements
  * are prepared off-screen before writing, and only committed after success.
  */
+import { MAX_DRAFTS, encodeBackup, readBackup } from './draft-backup.js';
 import { AUTOSAVE_KEY } from './constants.js';
 import { DocumentHistory, type PersistedHistory } from './history.js';
 
 export const DRAFTS_KEY = 'ascii-canvas-drafts-v1';
-export const MAX_DRAFTS = 20;
+export { MAX_DRAFTS };
 const MAX_SHELF_CHARS = 4_000_000;
 
 interface Draft {
@@ -132,6 +133,27 @@ export class DraftSession {
         current.history = new DocumentHistory(document, history).snapshot();
         this.historyDirty = true;
         this.report('dirty', 'Unsaved changes');
+    }
+
+    backup(): string | null {
+        if (!this.save() || !this.shelf) return null;
+        return encodeBackup(this.shelf.drafts.map(({ name, document }) => ({ name, document })));
+    }
+
+    restore(raw: string, approve: (preview: string) => boolean): boolean {
+        if (!this.shelf || this.blocked) return false;
+        const existing = this.shelf.drafts.map(draft => draft.name);
+        const { snapshots, preview } = readBackup(raw, existing, this.prepare);
+        const count = existing.length + snapshots.length;
+        const summary = `Restore as new drafts? (${count}/${MAX_DRAFTS} slots after restore)\n${preview.join('\n')}`;
+        if (count > MAX_DRAFTS) throw new Error(`Not enough space: ${count}/${MAX_DRAFTS} drafts`);
+        if (!approve(summary)) return false;
+        return this.change(shelf => {
+            for (const snapshot of snapshots) {
+                shelf.drafts.push({ ...snapshot, id: crypto.randomUUID(),
+                    history: new DocumentHistory(snapshot.document).snapshot() });
+            }
+        });
     }
 
     rename(name: string): boolean {

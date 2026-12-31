@@ -22,9 +22,32 @@ impl AsciiEditor {
     /// Exports the composited visible canvas layers as an SVG vector image string.
     #[wasm_bindgen(js_name = exportSvg)]
     pub fn export_svg(&self) -> String {
+        self.svg_region(0, 0, self.width() as i32, self.height() as i32)
+    }
+
+    fn selection_region(&self) -> Option<(i32, i32, i32, i32)> {
+        let (x, y, right, bottom) = self.current_selection.as_ref()?.bounds();
+        let (x, y) = (x.max(0), y.max(0));
+        let right = right.min(self.width() as i32 - 1);
+        let bottom = bottom.min(self.height() as i32 - 1);
+        (x <= right && y <= bottom).then(|| (x, y, right - x + 1, bottom - y + 1))
+    }
+
+    /// Whether a selection intersects at least one grid cell.
+    #[wasm_bindgen(getter, js_name = hasSvgSelection)]
+    pub fn has_svg_selection(&self) -> bool {
+        self.selection_region().is_some()
+    }
+
+    /// Export only selected cells, retaining whitespace and border context.
+    #[wasm_bindgen(js_name = exportSelectionSvg)]
+    pub fn export_selection_svg(&self) -> Option<String> {
+        let (x, y, width, height) = self.selection_region()?;
+        Some(self.svg_region(x, y, width, height))
+    }
+
+    fn svg_region(&self, left: i32, top: i32, grid_width: i32, grid_height: i32) -> String {
         let composite = self.composite_visible_grid();
-        let grid_width = composite.width();
-        let grid_height = composite.height();
 
         let char_width = self.renderer.metrics().char_width;
         let line_height = self.renderer.metrics().line_height;
@@ -52,7 +75,7 @@ impl AsciiEditor {
 
         for y in 0..grid_height {
             for x in 0..grid_width {
-                if let Some(cell) = composite.get(x as i32, y as i32) {
+                if let Some(cell) = composite.get(left + x, top + y) {
                     if cell.is_visible() {
                         let px = x as f64 * char_width;
                         let py = y as f64 * line_height;
@@ -62,7 +85,7 @@ impl AsciiEditor {
                         // The ascii style is contextual: only a `-`/`|`/`+` that
                         // connects to a border neighbour becomes geometry.
                         let glyph =
-                            border_ink::geometry_char_in_grid(&composite, x as i32, y as i32)
+                            border_ink::geometry_char_in_grid(&composite, left + x, top + y)
                                 .unwrap_or(cell.ch);
                         match box_drawing::svg_rects_for(glyph, px, py, char_width, line_height) {
                             Some(rects) => svg.push_str(&rects),
