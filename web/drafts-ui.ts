@@ -1,4 +1,5 @@
 /** Browser adapter for the local draft session; no document schema knowledge. */
+import { wireBackup } from './draft-backup.js';
 import { AsciiEditor } from './pkg/ascii_canvas.js';
 import { DraftSession, DRAFTS_KEY, MAX_DRAFTS, type PreparedDocument } from './drafts.js';
 import { DocumentHistory } from './history.js';
@@ -105,6 +106,15 @@ function refresh(): void {
     }
 }
 
+function finishReplacement(success: boolean, message?: string): void {
+    if (success) {
+        syncTimeline(false);
+        updateUI();
+        if (message) showToast(message);
+    }
+    refresh();
+}
+
 export function initializeDrafts(): void {
     const channel = typeof BroadcastChannel === 'function'
         ? new BroadcastChannel('ascii-canvas-drafts-sync-v1')
@@ -120,6 +130,7 @@ export function initializeDrafts(): void {
         return state.editor.serializeDocument();
     }, prepare, refresh);
     session.initialize();
+    wireBackup(session, showToast);
     syncTimeline();
     refresh();
 
@@ -141,10 +152,9 @@ export function initializeDrafts(): void {
         refresh();
     });
     document.getElementById('draft-select')?.addEventListener('change', event => {
-        if (event.target instanceof HTMLSelectElement) session?.switchTo(event.target.value);
-        syncTimeline(false);
-        updateUI();
-        refresh(); // restore selection after a failed switch
+        if (event.target instanceof HTMLSelectElement) {
+            finishReplacement(session?.switchTo(event.target.value) ?? false);
+        }
     });
     const draftNameInput = document.querySelector<HTMLInputElement>('#draft-name');
     if (draftNameInput) {
@@ -177,20 +187,14 @@ export function initializeDrafts(): void {
         if (name === null) return;
         const blank = new AsciiEditor(state.editor.width, state.editor.height);
         try {
-            session?.create(name, blank.serializeDocument());
-            syncTimeline(false);
-            updateUI();
-            showToast('Created new draft');
+            finishReplacement(session?.create(name, blank.serializeDocument()) ?? false, 'Created new draft');
         } finally {
             blank.free();
         }
     });
     document.getElementById('draft-delete')?.addEventListener('click', () => {
         if (confirm('Delete this local draft? Download a backup first. This cannot be undone.')) {
-            session?.deleteSelected();
-            syncTimeline(false);
-            updateUI();
-            showToast('Draft deleted');
+            finishReplacement(session?.deleteSelected() ?? false, 'Draft deleted');
         }
     });
     document.getElementById('draft-save')?.addEventListener('click', () => {

@@ -31,12 +31,13 @@ async function newDraft(page: Page, name: string): Promise<void> {
 
 async function failWrites(page: Page): Promise<void> {
     await page.evaluate(() => {
-        const original = Storage.prototype.setItem.bind(Storage.prototype);
+        const original = Storage.prototype.setItem;
+        window.addEventListener('restore-storage', () => { Storage.prototype.setItem = original; }, { once: true });
         Storage.prototype.setItem = function (key, value) {
             if (key === 'ascii-canvas-drafts-v1') {
                 throw new DOMException('Storage full', 'QuotaExceededError');
             }
-            original(key, value);
+            original.call(this, key, value);
         };
     });
 }
@@ -256,6 +257,9 @@ test.describe('Named local drafts', () => {
     });
 
     test('stale shelf conflicts block writes until reload explicitly recovers the session', async ({ page, context }) => {
+        // Hold the autosave debounce while the second tab is intentionally dirty.
+        const start = new Date('2026-01-01T00:00:00Z');
+        await page.clock.install({ time: start });
         await ready(page);
         await text(page, 'FIRST');
         await page.locator('#draft-save').click();
@@ -267,16 +271,18 @@ test.describe('Named local drafts', () => {
         await expect.poll(() => requireAsciiContent(stale)).toBe('NEWER');
         await expect(stale.locator('#save-status')).toContainText('Updated from another tab');
 
+        await page.clock.pauseAt(new Date(start.getTime() + 60_000));
         await text(stale, 'STALE');
         await text(page, 'LATEST');
         await page.locator('#draft-save').click();
         const newerShelf = await page.evaluate(key => localStorage.getItem(key), DRAFTS_KEY);
         await expect(stale.locator('#save-status')).toContainText('Save conflict');
+        await page.clock.resume();
         await stale.locator('#draft-save').click();
         expect(await stale.evaluate(key => localStorage.getItem(key), DRAFTS_KEY)).toBe(newerShelf);
         await expect(stale.locator('#save-status')).toContainText('Save conflict');
 
-        page.once('dialog', dialog => { void dialog.accept('blocked'); });
+        stale.once('dialog', dialog => { void dialog.accept('blocked'); });
         await stale.locator('#draft-new').click();
         await expect(stale.locator('#draft-select option')).toHaveCount(1);
         expect(await stale.evaluate(key => localStorage.getItem(key), DRAFTS_KEY)).toBe(newerShelf);
@@ -357,6 +363,9 @@ test.describe('Named local drafts', () => {
     });
 
     test('clean tabs receive saved documents, while dirty tabs keep local work', async ({ page, context }) => {
+        // Hold the autosave debounce while the second tab is intentionally dirty.
+        const start = new Date('2026-01-01T00:00:00Z');
+        await page.clock.install({ time: start });
         await ready(page);
         const other = await context.newPage();
         await ready(other);
@@ -365,11 +374,83 @@ test.describe('Named local drafts', () => {
         await page.locator('#draft-save').click();
         await expect.poll(() => requireAsciiContent(other)).toBe('REMOTE');
 
+        await page.clock.pauseAt(new Date(start.getTime() + 60_000));
         await text(other, 'LOCAL');
         await text(page, 'NEXT');
         await page.locator('#draft-save').click();
         await expect(other.locator('#save-status')).toContainText('Save conflict');
+        await page.clock.resume();
         expect(await requireAsciiContent(other)).toMatch(/^LOCAL/);
         await other.close();
     });
+});
+
+for (const operation of ['create', 'switch', 'delete']) {
+    test(`failed ${operation} preserves restored history and can be retried`, async ({ page, isMobile }) => {
+        test.skip(isMobile, 'Desktop draft controls');
+        await ready(page);
+        const select = page.locator('#draft-select');
+        const a = await select.inputValue();
+        await newDraft(page, 'B');
+        const b = await select.inputValue();
+        await text(page, 'AB');
+        await page.locator('#draft-save').click();
+        await ready(page); // exercise the persisted timeline without native undo
+        const snapshot = () => page.evaluate(key => [window.editor?.serializeDocument(), localStorage.getItem(key)], DRAFTS_KEY);
+        const before = await snapshot();
+        const attempt = async () => {
+            if (operation === 'switch') await select.selectOption(a);
+            else {
+                page.once('dialog', dialog => { void dialog.accept('C'); });
+                await page.locator(operation === 'create' ? '#draft-new' : '#draft-delete').click();
+            }
+        };
+        await failWrites(page);
+        await attempt();
+        await expect(select).toHaveValue(b);
+        await expect(page.locator('#save-status')).toContainText('Save failed');
+        await expect(page.locator('#draft-download')).toBeEnabled();
+        await expect(page.locator('#status-toast')).not.toHaveText(/Created new draft|Draft deleted/);
+        expect(await snapshot()).toEqual(before);
+        await page.locator('#undo-btn').click();
+        expect(await requireAsciiContent(page)).toBe('A');
+        await page.locator('#redo-btn').click();
+        expect(await snapshot()).toEqual(before);
+        await page.evaluate(() => { window.dispatchEvent(new Event('restore-storage')); });
+        await attempt();
+        await expect(select).not.toHaveValue(b);
+        await expect(select.locator('option')).toHaveCount(operation === 'create' ? 3 : operation === 'delete' ? 1 : 2);
+        await expect(page.locator('#save-status')).toHaveText('Saved locally');
+    });
+}
+
+test('two drafts travel to a fresh browser without replacing its selection', async ({ page, browser, isMobile }) => {
+    test.skip(isMobile, 'Desktop draft controls');
+    await ready(page);
+    await text(page, 'FIRST');
+    await newDraft(page, 'Second');
+    await text(page, 'SECOND');
+    const download = page.waitForEvent('download');
+    await page.locator('#draft-backup').click();
+    const file = await (await download).path();
+    const fresh = await browser.newPage({ baseURL: page.url() });
+    try {
+        await ready(fresh);
+        const select = fresh.locator('#draft-select');
+        const selected = await select.inputValue();
+        const dialog = fresh.waitForEvent('dialog');
+        const upload = fresh.locator('#draft-bundle').setInputFiles(file);
+        const preview = await dialog;
+        const message = preview.message();
+        await preview.accept();
+        await upload;
+        expect(message).toContain('Untitled → Untitled (2)');
+        expect(message).toContain('3/20');
+        await expect(select).toHaveValue(selected);
+        await expect(select.locator('option')).toHaveText(['Untitled', 'Untitled (2)', 'Second']);
+        await select.selectOption({ label: 'Untitled (2)' });
+        expect(await requireAsciiContent(fresh)).toBe('FIRST');
+        await select.selectOption({ label: 'Second' });
+        expect(await requireAsciiContent(fresh)).toBe('SECOND');
+    } finally { await fresh.close(); }
 });

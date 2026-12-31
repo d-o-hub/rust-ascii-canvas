@@ -85,6 +85,13 @@ export function wireFileEvents(): void {
     });
     wireOptionalButton('load-btn', importDocument);
     wireOptionalButton('png-btn', exportCurrentPng);
+    wireOptionalButton('selection-svg-btn', () => {
+        if (state.editor) {
+            exportSvg(state.editor, showToast, 'ascii-selection.svg', true);
+        }
+        if (state.canvas) state.canvas.focus();
+    });
+
     wireOptionalButton('svg-btn', () => {
         if (state.editor) {
             exportSvg(state.editor, showToast);

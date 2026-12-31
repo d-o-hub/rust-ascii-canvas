@@ -451,3 +451,43 @@ mod clipboard_tests {
         assert_eq!(canvas.state.grid.get(2, 1).unwrap().ch, '6');
     }
 }
+
+#[test]
+fn svg_crop_uses_original_neighbours_and_visible_layers() {
+    let mut editor = crate::wasm::bindings::AsciiEditor::new(10, 10);
+    editor.set_font_metrics(8.0, 20.0, 14.0);
+    assert!(editor.export_selection_svg().is_none());
+    editor.state.grid.set_char(0, 2, '-');
+    editor.state.grid.set_char(1, 2, '-');
+    editor.state.grid.set_char(2, 2, '&');
+    editor.state.grid.set_char(4, 2, 'Z');
+    let _ = editor.add_layer_impl();
+    editor.state.grid.set_char(2, 2, 'X');
+    editor.set_layer_visible(1, false);
+    editor.set_selection_for_test(3, 3, 1, 2);
+    let full = editor.export_svg();
+    let before = (editor.export_for_copy(), editor.can_undo());
+    let crop = editor.export_selection_svg().unwrap();
+    assert!(crop.contains(r#"viewBox="0 0 24 40""#));
+    assert!(crop.contains(r#"<rect width="24" height="40""#));
+    assert!(crop.contains(r#"<text x="8" y="0""#));
+    assert!(crop.contains("&amp;"));
+    assert!(!crop.contains(">X<") && !crop.contains(">Z<"));
+    assert_eq!(editor.export_svg(), full);
+    assert_eq!((editor.export_for_copy(), editor.can_undo()), before);
+
+    let mut editor = crate::wasm::bindings::AsciiEditor::new(10, 10);
+    editor.set_font_metrics(8.0, 20.0, 14.0);
+    for x in 0..3 {
+        editor.state.grid.set_char(x, 2, '-');
+    }
+    editor.set_selection_for_test(1, 2, 1, 2);
+    let cell = editor.export_selection_svg().unwrap();
+    assert!(cell.contains(r#"viewBox="0 0 8 20""#));
+    assert!(!cell.contains("<text"));
+    assert!(cell.matches("<rect").count() > 1);
+    editor.set_selection_for_test(-2, -1, 0, 0);
+    assert!(editor.export_selection_svg().unwrap().contains("0 0 8 20"));
+    editor.set_selection_for_test(10, 10, 12, 12);
+    assert!(!editor.has_svg_selection());
+}
