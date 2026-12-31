@@ -49,15 +49,18 @@ export function wireBackup(session: DraftSession, toast: ToastFn): void {
     });
     const input = document.querySelector<HTMLInputElement>('#draft-bundle');
     document.getElementById('draft-restore')?.addEventListener('click', () => input?.click());
-    input?.addEventListener('change', async () => {
+    input?.addEventListener('change', () => {
         const file = input.files?.[0];
         input.value = '';
-        if (!file) return;
+        if (file) void restoreFile(file);
+    });
+
+    async function restoreFile(file: File): Promise<void> {
         try {
             if (file.size > MAX_BYTES) throw new Error('Backup exceeds 16 MB');
             if (session.restore(await file.text(), message => confirm(message))) toast('Restored as new drafts');
         } catch (error) {
             toast(error instanceof Error ? error.message : 'Cannot read backup', true);
         }
-    });
+    }
 }
