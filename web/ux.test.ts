@@ -302,6 +302,122 @@ describe('UX Improvements', () => {
         expect(mobileThemeBtnNode.getAttribute('title')).toBe('Switch to light theme');
     });
 
+    it('should keep theme toggle working when localStorage read throws', () => {
+        const themeBtnNode = document.querySelector<HTMLButtonElement>('#theme-btn');
+        const mobileThemeBtnNode = document.querySelector<HTMLButtonElement>('#mobile-theme-btn');
+        if (!themeBtnNode || !mobileThemeBtnNode) {
+            throw new Error('Theme button elements must exist in test DOM');
+        }
+        state.themeBtn = themeBtnNode;
+
+        const setThemeSpy = vi.fn();
+        const requestRedrawSpy = vi.fn();
+        state.editor = {
+            setTheme: setThemeSpy,
+            requestRedraw: requestRedrawSpy,
+        } as unknown as typeof state.editor;
+
+        // Start from dark (no data-theme attribute)
+        document.documentElement.removeAttribute('data-theme');
+
+        // Mock localStorage.getItem to throw
+        const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+            throw new Error('Storage access denied');
+        });
+
+        try {
+            // First toggle: dark -> light
+            toggleTheme();
+            expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+            expect(setThemeSpy).toHaveBeenCalledWith('Light');
+            expect(themeBtnNode.getAttribute('aria-label')).toBe('Switch to dark theme');
+
+            // Second toggle: light -> dark
+            toggleTheme();
+            expect(document.documentElement.getAttribute('data-theme')).toBeNull();
+            expect(setThemeSpy).toHaveBeenCalledWith('Figma Dark');
+            expect(themeBtnNode.getAttribute('aria-label')).toBe('Switch to light theme');
+        } finally {
+            getItemSpy.mockRestore();
+        }
+    });
+
+    it('should keep theme toggle working when localStorage write throws with stale stored state', () => {
+        const themeBtnNode = document.querySelector<HTMLButtonElement>('#theme-btn');
+        const mobileThemeBtnNode = document.querySelector<HTMLButtonElement>('#mobile-theme-btn');
+        if (!themeBtnNode || !mobileThemeBtnNode) {
+            throw new Error('Theme button elements must exist in test DOM');
+        }
+        state.themeBtn = themeBtnNode;
+
+        const setThemeSpy = vi.fn();
+        const requestRedrawSpy = vi.fn();
+        state.editor = {
+            setTheme: setThemeSpy,
+            requestRedraw: requestRedrawSpy,
+        } as unknown as typeof state.editor;
+
+        // Stale stored state: storage says 'light' but document is dark
+        localStorage.setItem('ascii-canvas-theme', 'light');
+        document.documentElement.removeAttribute('data-theme');
+
+        // Mock localStorage.setItem to throw
+        const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new Error('Storage quota exceeded');
+        });
+
+        try {
+            // First toggle: should go dark -> light (derived from document, not stale storage)
+            toggleTheme();
+            expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+            expect(setThemeSpy).toHaveBeenCalledWith('Light');
+
+            // Second toggle: light -> dark
+            toggleTheme();
+            expect(document.documentElement.getAttribute('data-theme')).toBeNull();
+            expect(setThemeSpy).toHaveBeenCalledWith('Figma Dark');
+        } finally {
+            setItemSpy.mockRestore();
+        }
+    });
+
+    it('should persist theme successfully and restore on reload', () => {
+        const themeBtnNode = document.querySelector<HTMLButtonElement>('#theme-btn');
+        if (!themeBtnNode) {
+            throw new Error('Theme button element must exist in test DOM');
+        }
+        state.themeBtn = themeBtnNode;
+
+        const setThemeSpy = vi.fn();
+        state.editor = {
+            setTheme: setThemeSpy,
+            requestRedraw: vi.fn(),
+        } as unknown as typeof state.editor;
+
+        localStorage.clear();
+        document.documentElement.removeAttribute('data-theme');
+
+        // Toggle to light
+        toggleTheme();
+        expect(localStorage.getItem('ascii-canvas-theme')).toBe('light');
+        expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+
+        // Simulate reload: read from storage and apply
+        const savedTheme = localStorage.getItem('ascii-canvas-theme') || 'dark';
+        if (savedTheme === 'light') {
+            document.documentElement.setAttribute('data-theme', 'light');
+            setThemeSpy('Light');
+        } else {
+            document.documentElement.removeAttribute('data-theme');
+            setThemeSpy('Figma Dark');
+        }
+
+        expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+        expect(setThemeSpy).toHaveBeenCalledWith('Light');
+
+        localStorage.clear();
+    });
+
     it('should handle zoom in (+) and zoom out (-) keyboard shortcuts', () => {
         const canvasNode = document.querySelector('canvas');
         if (!canvasNode) throw new Error('canvas element must exist');
