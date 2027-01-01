@@ -3,7 +3,7 @@
  */
 
 import { state } from './state.js';
-import { BORDER_STYLES, TOOL_INFO, type ToolId } from './constants.js';
+import { BORDER_STYLES, THEME_KEY, TOOL_INFO, type ToolId } from './constants.js';
 import { capitalize } from './utils.js';
 import { logger } from './logger.js';
 import { refreshLayers } from './layers.js';
@@ -285,9 +285,10 @@ export function updateUI(): void {
 }
 
 export function toggleTheme(): void {
-    const currentTheme = localStorage.getItem('ascii-canvas-theme') || 'dark';
+    // Derive the current theme from the active document, not localStorage:
+    // a blocked storage read must not disable the switch.
+    const currentTheme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('ascii-canvas-theme', newTheme);
 
     const mobileThemeIcon = document.getElementById('mobile-theme-icon');
     const mobileThemeBtn = document.getElementById('mobile-theme-btn');
@@ -322,4 +323,12 @@ export function toggleTheme(): void {
         state.requestRender();
     }
     showToast(`Theme: ${newTheme === 'light' ? 'Light' : 'Dark'}`);
+
+    // Best-effort persistence: a failed write must not undo the visual toggle.
+    try {
+        localStorage.setItem(THEME_KEY, newTheme);
+    } catch {
+        // Storage denial must not prevent editing. The draft status UI
+        // reports the persistent-storage failure with recovery help.
+    }
 }
