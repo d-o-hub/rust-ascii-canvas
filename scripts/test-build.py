@@ -2,6 +2,7 @@
 """Offline WASM freshness and nonzero test-execution fixtures."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -97,7 +98,12 @@ printf '%s\\n' "$digest" | python3 scripts/wasm-freshness.py --record
         (self.root / 'web/pkg/.build-fingerprint.json').write_text('{}')
         self.assertNotEqual(self.freshness('check').returncode, 0)
 
-    def wasm(self, output, status=0):
+    def wasm(self, output, status=0, runner='1.2.3'):
+        (self.root / 'Cargo.lock').write_text('name = "wasm-bindgen"\nversion = "1.2.3"\n')
+        if runner:
+            fake = self.root / 'bin/wasm-bindgen-test-runner'
+            fake.write_text(f'#!/bin/sh\necho "wasm-bindgen-test-runner {runner}"\n')
+            fake.chmod(0o755)
         cargo = self.root / 'bin/cargo'
         cargo.write_text(f'#!/bin/sh\necho "$*" >> "{self.root / "cargo-calls"}"\nprintf "%s\\n" "{output}"\nexit {status}\n')
         cargo.chmod(0o755)
@@ -117,6 +123,21 @@ printf '%s\\n' "$digest" | python3 scripts/wasm-freshness.py --record
         self.assertIn('--lib', calls)
         self.assertIn('--test wasm_tests', calls)
         self.assertTrue(all('--locked' in line for line in calls.splitlines()))
+
+    def test_missing_or_skewed_runner_fails_before_cargo(self):
+        for runner in (None, '1.2.4'):
+            (self.root / 'bin/wasm-bindgen-test-runner').unlink(missing_ok=True)
+            result = self.wasm('test result: ok. 11 passed; 0 failed;', runner=runner)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('does not match Cargo.lock', result.stderr)
+            self.assertFalse((self.root / 'cargo-calls').exists())
+
+    def test_wasm_workflows_provision_the_pinned_runner(self):
+        for name in ('ci.yml', 'verify.yml', 'release.yml'):
+            text = (ROOT / '.github/workflows' / name).read_text()
+            before = text.split('bash scripts/test-wasm.sh')[0]
+            job = re.split(r'^  [a-z][a-z0-9-]*:\n', before, flags=re.M)[-1]
+            self.assertIn('uses: jdx/mise-action@', job, name)
 
     def test_wasm_failure_is_propagated(self):
         self.assertNotEqual(self.wasm('test result: ok. 11 passed; 0 failed;', 1).returncode, 0)

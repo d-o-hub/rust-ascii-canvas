@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Release preflight now provisions the pinned `wasm-bindgen-test-runner` via
+  mise, and `scripts/test-wasm.sh` fails early if the runner is missing or does
+  not match `Cargo.lock` (#382).
+
 ### Changed
 
 - actionlint parity for GitHub Actions workflows (harness **L-027**): a new
